@@ -7,7 +7,7 @@
       "dependencies": {
         "@astrojs/solid-js": "^5.0.0",
         "@astrojs/starlight": "^0.37.0",
-        "@f0rbit/ui": "latest",
+        "@f0rbit/ui": "^0.5.0",
         "astro": "^5.1.0",
         "solid-js": "^1.9.0",
       },
@@ -136,7 +136,7 @@
 
     "@expressive-code/plugin-text-markers": ["@expressive-code/plugin-text-markers@0.41.6", "", { "dependencies": { "@expressive-code/core": "^0.41.6" } }, "sha512-PBFa1wGyYzRExMDzBmAWC6/kdfG1oLn4pLpBeTfIRrALPjcGA/59HP3e7q9J0Smk4pC7U+lWkA2LHR8FYV8U7Q=="],
 
-    "@f0rbit/ui": ["@f0rbit/ui@0.1.9", "", { "peerDependencies": { "solid-js": "^1.8.0" } }, "sha512-A8Nn7c0vQ6tC23OtnCwNmnF3Z0V7PCPvgFveoqozFiSjLMEt7wPrfX8oiwIZE6xS6sskKkiZ4LUKIJD6v1Ql4Q=="],
+    "@f0rbit/ui": ["@f0rbit/ui@0.5.0", "", { "peerDependencies": { "solid-js": "^1.8.0" } }, "sha512-FkE85YTPpvLPJQzVQwyhvx8gESfZob7tmAVucppEK834oLukqKkgeEH3J4oG4YZjwWdFS+WX0qp1WxRax5QDkA=="],
 
     "@img/colour": ["@img/colour@1.0.0", "", {}, "sha512-A5P/LfWGFSl6nsckYtjw9da+19jB8hkJ6ACTGcDfEJ0aE+l2n2El7dsVM7UVHZQ9s2lmYMWlrS21YLy2IR1LUw=="],
 
