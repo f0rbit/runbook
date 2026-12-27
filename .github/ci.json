@@ -1,0 +1,4 @@
+{
+  "gate": ["bun", "run", "gate"],
+  "required": ["signoff"]
+}
