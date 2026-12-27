@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "lint": "biome check .",
-    "lint:fix": "biome check --fix ."
+    "lint:fix": "biome check --fix .",
+    "gate": "bun run typecheck && bun run lint && HOME=\"$(mktemp -d)\" ANTHROPIC_API_KEY= bun test && cd docs && bun install --frozen-lockfile && bun run build"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.14",
