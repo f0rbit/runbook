@@ -3,10 +3,12 @@ title: "@f0rbit/runbook-git-store"
 description: "Full API reference for the git-based artifact store — stores workflow traces and agent sessions under git refs."
 ---
 
-Git-based artifact store for workflow traces and agent sessions. Published as `@f0rbit/runbook-git-store` on npm.
+Git-based artifact store for workflow traces and agent sessions.
+
+Run it from a clone of the repo. After the [clone setup](/runbook/getting-started/installation/), link it in your project:
 
 ```bash
-bun add @f0rbit/runbook-git-store
+bun link --save @f0rbit/runbook-git-store
 ```
 
 Runs are stored under `refs/runbook/runs/<run-id>` — invisible to `git log` since they live outside the normal commit graph. Uses raw git commands (`git hash-object`, `git mktree`, `git update-ref`) with no git library dependency.

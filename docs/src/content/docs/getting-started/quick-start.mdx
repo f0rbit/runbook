@@ -7,11 +7,18 @@ This guide walks you through building a code review workflow that sends code to 
 
 ## Install
 
+Run it from a clone of the repo ([details](/runbook/getting-started/installation/)):
+
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
 ## Define an agent step
+
+Put the snippets from here on into one file, `review.ts`, in your project.
 
 Every step starts with Zod schemas that define its input and output. The engine validates data at every boundary — if a schema doesn't match, you get a typed error, not a runtime crash.
 
@@ -63,12 +70,19 @@ You can chain multiple `.pipe()` calls — each step receives the workflow input
 
 ## Create an engine and run
 
-The engine dispatches each step to the appropriate provider. Agent steps need an `AgentExecutor`, shell steps need a `ShellProvider`, and so on.
+The engine dispatches each step to the appropriate provider. Agent steps need an `AgentExecutor`, shell steps need a `ShellProvider`, and so on. To try the workflow without an API key, use the in-memory executor, which replies with a scripted response.
 
 ```typescript
-const engine = createEngine({ providers: { agent: myAgentExecutor } });
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
+
+const agent_executor = new InMemoryAgentExecutor();
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+
+const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 ```
+
+To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`.
 
 `createEngine()` accepts a providers object — pass in implementations for each step type your workflow uses. The engine never calls external APIs directly; everything goes through providers, which makes the system testable and swappable.
 
@@ -78,7 +92,7 @@ Results use the `Result<T, E>` pattern from `@f0rbit/corpus`. No exceptions — 
 
 ```typescript
 if (result.ok) {
-  console.log(result.value.output);      // { issues: [...], severity: "low" }
+  console.log(result.value.output);      // { issues: [], severity: "low" }
   console.log(result.value.trace);       // Full typed event stream
   console.log(result.value.duration_ms); // Execution time
 } else {
@@ -91,6 +105,8 @@ if (result.ok) {
 - **`result.value.trace`** — a typed event stream capturing every step execution, timing, and agent interaction
 - **`result.value.duration_ms`** — total wall-clock execution time
 - **`result.error`** — on failure, a typed `WorkflowError` describing what went wrong and where
+
+Run the file with `bun review.ts`.
 
 ## Next steps
 

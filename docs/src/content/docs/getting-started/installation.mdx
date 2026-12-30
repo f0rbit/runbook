@@ -13,7 +13,7 @@ curl -fsSL https://bun.sh/install | bash
 
 ## Packages
 
-The project is split into focused packages — install only what you need.
+The project is split into focused packages.
 
 | Package | Description |
 |---------|-------------|
@@ -22,44 +22,23 @@ The project is split into focused packages — install only what you need.
 | `@f0rbit/runbook-cli` | Thin CLI client — HTTP client, command handlers, config |
 | `@f0rbit/runbook-git-store` | Git-based artifact store for workflow traces and agent sessions |
 
-### Peer dependencies
+## Install from a clone
 
-All packages expect `zod` and `@f0rbit/corpus` as peer dependencies:
-
-- **zod** — schema definitions and runtime validation
-- **@f0rbit/corpus** — `Result<T, E>` types for error handling without exceptions
-
-## Typical install
-
-Most users need the core SDK, the server (which includes the engine), and the peer dependencies:
+The runbook packages aren't on npm yet, so run them from a clone of the repo:
 
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
-Install the CLI globally to run workflows from the terminal:
+- The loop registers each package with your local Bun and puts the `runbook` command in `~/.bun/bin`. If your shell can't find `runbook`, add Bun's bin directory to your `PATH` (and to your shell profile to keep it): `export PATH="$(bun pm bin -g):$PATH"`.
+- The last line adds the two libraries your workflows use: **zod** (v3) for schemas and **@f0rbit/corpus** for `Result<T, E>` types. It also links the core SDK and the server (which includes the engine) into your project. `--save` records the links in your `package.json`, so a later `bun install` keeps them.
+- Linked packages run straight from the clone, so keep it in place.
+- They ship as TypeScript source, so `tsc` checks runbook's files with your settings. They don't yet pass `noUncheckedIndexedAccess`, which `bun init` turns on; set it to `false` in your `tsconfig.json`.
 
-```bash
-bun add -g @f0rbit/runbook-cli
-```
-
-### Individual packages
-
-Install packages individually if you only need a subset:
-
-```bash
-# Core SDK only (for defining workflows and types)
-bun add @f0rbit/runbook
-
-# Server (engine + HTTP routes)
-bun add @f0rbit/runbook-server
-
-# CLI client
-bun add @f0rbit/runbook-cli
-
-# Git-based artifact store
-bun add @f0rbit/runbook-git-store
-```
+Keep your workflows and `runbook.config.ts` in your project. Run `runbook serve` from that directory, then use `runbook run` from a second terminal.
 
 ## Development setup
 

@@ -8,12 +8,18 @@ Runbook lets you define workflows as pipelines of typed steps. Each step has Zod
 
 ## Quick Start
 
+Run it from a clone of the repo ([details](https://f0rbit.github.io/runbook/getting-started/installation/)):
+
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
 ```typescript
 import { agent, defineWorkflow } from "@f0rbit/runbook";
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
 import { createEngine } from "@f0rbit/runbook-server";
 import { ok } from "@f0rbit/corpus";
 import { z } from "zod";
@@ -34,19 +40,22 @@ const workflow = defineWorkflow(z.object({ code: z.string() }))
   .pipe(analyze, (wf_input) => ({ code: wf_input.code }))
   .done("code-review", IssueSchema);
 
-// Run it
-const engine = createEngine({ providers: { agent: myAgentExecutor } });
+// Run it with a scripted agent (no API key). Use ClaudeCodeExecutor for a real model.
+const agent_executor = new InMemoryAgentExecutor();
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+
+const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 
 if (result.ok) {
-  console.log(result.value.output); // { issues: [...], severity: "low" }
+  console.log(result.value.output); // { issues: [], severity: "low" }
 }
 ```
 
 ## Packages
 
-| Package | npm | Description |
-|---------|-----|-------------|
+| Directory | Package | Description |
+|-----------|---------|-------------|
 | `packages/core` | `@f0rbit/runbook` | SDK: types, step builders, workflow builder, trace types |
 | `packages/server` | `@f0rbit/runbook-server` | Hono HTTP server: engine, providers, routes, state |
 | `packages/cli` | `@f0rbit/runbook-cli` | Thin CLI client: HTTP client, command handlers, config |

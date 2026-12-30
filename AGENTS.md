@@ -3,13 +3,13 @@
 ## Project Structure
 - Bun workspace monorepo: `packages/core`, `packages/server`, `packages/cli`
 - `packages/core` — SDK: types, step builders, workflow builder, trace types, in-memory test providers
-  - Published as `@f0rbit/runbook` with `./test` subpath export
+  - Package name `@f0rbit/runbook` with `./test` subpath export
 - `packages/server` — Hono HTTP server: engine, providers, routes, state
-  - Published as `@f0rbit/runbook-server`
+  - Package name `@f0rbit/runbook-server`
 - `packages/cli` — Thin CLI client: HTTP client, command handlers, config loader
-  - Published as `@f0rbit/runbook-cli` with `runbook` bin
+  - Package name `@f0rbit/runbook-cli` with `runbook` bin
 - `packages/git-store` — Git-based artifact store for workflow traces and agent sessions
-  - Published as `@f0rbit/runbook-git-store`
+  - Package name `@f0rbit/runbook-git-store`
   - Stores under `refs/runbook/runs/<run-id>` — invisible to `git log`
 
 ## Conventions
@@ -108,4 +108,3 @@
 - `InMemoryAgentExecutor.created_sessions` tracks session creation opts for test assertions
 - `buildSnapshot()` extracts completed step outputs from `step_complete` trace events — the trace is the source of truth for resume
 - Parallel node skip-logic: ALL branches must be in snapshot to skip; partial skips run the entire node
-- 129 tests across 13 test files (as of server-resilience milestone)
