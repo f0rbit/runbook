@@ -2,10 +2,11 @@ import type { Options as SDKOptions } from "@anthropic-ai/claude-agent-sdk";
 import type { Result } from "@f0rbit/corpus";
 import { err, ok } from "@f0rbit/corpus";
 import type { AgentError, AgentPermission } from "@f0rbit/runbook";
+import { type Environment, memoryGuard } from "./memory";
 
 export type PermissionOptions = Pick<
 	SDKOptions,
-	"allowedTools" | "disallowedTools" | "permissionMode" | "settingSources" | "strictMcpConfig"
+	"allowedTools" | "disallowedTools" | "permissionMode" | "settingSources" | "settings" | "strictMcpConfig"
 >;
 
 // A deny rule naming a tool the SDK does not know blocks nothing, so a typo must not get through
@@ -93,15 +94,23 @@ const toSdkRule = ({ permission, pattern }: AgentPermission): string =>
 
 const WRITE_TOOLS = ["Write", "Edit", "NotebookEdit"];
 
-// Claude Code lets the file tools write to its memory directories with no allow rule, so the tools a
-// step was not allowed are removed. A path-scoped Edit allow also covers Write and NotebookEdit, so
-// denying any of them would cancel it. Bash redirects into those directories are not stopped here
+const notAllowed = (tools: string[], allows: AgentPermission[]): string[] =>
+	tools.filter((tool) => !allows.some((p) => p.permission === tool));
+
+// File-writing tools a step was not allowed are removed outright. A path-scoped Edit allow also covers
+// Write and NotebookEdit, so denying any of them would cancel it
 const unallowedWriters = (allows: AgentPermission[]): string[] => {
 	if (allows.some((p) => p.permission === "Edit" && p.pattern !== "*")) return [];
-	return WRITE_TOOLS.filter((tool) => !allows.some((p) => p.permission === tool));
+	return notAllowed(WRITE_TOOLS, allows);
 };
 
-export const mapPermissions = (permissions: AgentPermission[] | undefined): Result<PermissionOptions, AgentError> => {
+// These change the project with no allow rule: scheduled jobs a later session runs, and git worktrees
+const LASTING_TOOLS = ["CronCreate", "CronDelete", "EnterWorktree"];
+
+export const mapPermissions = (
+	permissions: AgentPermission[] | undefined,
+	env: Environment = process.env,
+): Result<PermissionOptions, AgentError> => {
 	if (!permissions?.length) return ok({});
 
 	const rejected = permissions.flatMap((rule) => {
@@ -110,10 +119,14 @@ export const mapPermissions = (permissions: AgentPermission[] | undefined): Resu
 	})[0];
 	if (rejected) return err({ kind: "unsupported_permission", ...rejected });
 
+	const memory = memoryGuard(env);
+	if (!memory.ok) return memory;
+
 	const allows = permissions.filter((p) => p.action === "allow");
 	const denies = permissions.filter((p) => p.action === "deny");
 	const allowed = allows.map(toSdkRule);
-	const disallowed = [...new Set([...denies.map(toSdkRule), ...unallowedWriters(allows)])];
+	const removed = [...unallowedWriters(allows), ...notAllowed(LASTING_TOOLS, allows)];
+	const disallowed = [...new Set([...denies.map(toSdkRule), ...removed, ...memory.value.deny])];
 	// Strict mode skips claude.ai connectors, the only MCP servers these sessions would otherwise load
 	const uses_mcp = allows.some((p) => p.permission.startsWith("mcp__"));
 
@@ -121,8 +134,10 @@ export const mapPermissions = (permissions: AgentPermission[] | undefined): Resu
 	return ok({
 		permissionMode: "dontAsk",
 		settingSources: [],
+		// User settings can move auto memory even when settings are not loaded; this outranks them
+		settings: { autoMemoryDirectory: memory.value.auto_memory_directory },
+		disallowedTools: disallowed,
 		...(uses_mcp ? {} : { strictMcpConfig: true }),
 		...(allowed.length > 0 ? { allowedTools: allowed } : {}),
-		...(disallowed.length > 0 ? { disallowedTools: disallowed } : {}),
 	});
 };

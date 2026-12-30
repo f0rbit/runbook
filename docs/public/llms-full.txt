@@ -2574,6 +2574,7 @@ agent_opts: {
 - **`deny` blocks**, and wins over any `allow` for the same call. A whole-tool deny (`"*"`) removes the tool from the agent. A scoped deny blocks only the calls that match its pattern: `git push *` leaves `Bash` available for other commands.
 - **Other calls that need approval are denied.** The session runs in the SDK's `dontAsk` mode.
 - **Calls that need no approval still run**, listed or not. These include reading files in the working directory, read-only shell commands such as `ls` and `cat`, and starting subagents. Use a `deny` rule to block them. Subagents run under the same rules.
+- **A shell redirect into a path an `Edit` rule allows needs no `Bash` rule.** With `Edit` `src/**` allowed, `echo x > src/b` runs.
 
 So `{ permission: "Read", pattern: "src/**", action: "allow" }` does not stop the agent reading files outside `src/`.
 
@@ -2602,21 +2603,37 @@ A step with permissions can only use the file-writing tools (`Write`, `Edit`, `N
 
 An `Edit` path rule also covers `Write` and `NotebookEdit`, so denying those tools would cancel it. A whole-tool `Edit` rule covers only `Edit`.
 
-#### Memory directories are still writable
+### Other tools that are removed
 
-Claude Code lets an agent write into its own memory directories (`~/.claude/projects/<project>/memory/` and `~/.claude/agent-memory/`) with no `allow` rule, and later sessions can load those files. In testing with Claude Code 2.1.126, the denies above do not close this:
+`CronCreate`, `CronDelete` and `EnterWorktree` change the project without asking: they schedule or cancel jobs that later sessions run, and add git worktrees. A step with permissions gets each one only if an `allow` rule names it.
 
-- **Shell redirects, on any step with `Bash`, including a read-only one with no `Bash` rule.** `echo x > ~/.claude/agent-memory/f` runs, as do `printf` and `cat` redirected the same way. Redirects to other places under `~/.claude` were denied.
-- **File tools a step was given,** either under an `Edit` path rule such as `src/**` or allowed outright.
+### Claude's memory, plans and launch.json
 
-To close it, add these two rules. They blocked both routes in testing, and `src/**` writes still worked:
+Claude Code lets an agent write some of its own files with no `allow` rule, and later sessions can load or run them. A step with permissions gets an `Edit` `deny` for each, which also applies to its subagents:
 
-```typescript
-{ permission: "Edit", pattern: "~/.claude/agent-memory/**", action: "deny" },
-{ permission: "Edit", pattern: "~/.claude/projects/**", action: "deny" },
-```
+| Path | Holds |
+|------|-------|
+| `~/.claude/projects/` | Auto memory, along with session transcripts |
+| `~/.claude/agent-memory/` | Subagent memory |
+| `~/.claude/plans/` | Plan files |
+| Any `.claude/agent-memory/` or `.claude/agent-memory-local/` | Subagent memory kept with a project |
+| Any `.claude/launch.json` | Commands that start preview servers |
 
-If you set `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude`, written as `//` followed by its absolute path without the leading slash. A broad `Bash` allow can still write anywhere by running a program.
+These paths cannot be written with the file tools, even if an `allow` rule covers them. Nor can a shell redirect reach them unless a `Bash` `allow` rule covers the command.
+
+- **`CLAUDE_CONFIG_DIR`** replaces `~/.claude`. `CLAUDE_CODE_REMOTE_MEMORY_DIR` and `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` add their directories.
+- **Symlinks:** the path as written and the path it resolves to are both denied.
+- **`autoMemoryDirectory`** in your user settings is overridden for the step.
+- **Paths a rule cannot express:** if one of these directories has `*`, `?`, `[`, `\`, `(`, `)` or a control character in its path, or `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_REMOTE_MEMORY_DIR` is not absolute, `createSession` returns `session_failed` and the step does not run.
+- **Windows is not supported.** Windows paths contain `\`, so every step with permissions fails there with that `session_failed` error.
+- **Working directory:** a step whose working directory is inside one of the `~/.claude` directories above cannot write files in it, whatever its `allow` rules say. Move the work elsewhere.
+
+**A `Bash` `allow` rule can get around these denies.** In testing with Claude Code 2.1.126:
+
+- With all of `Bash` allowed, `echo x > $HOME/.claude/agent-memory/f`, `cd ~/.claude/agent-memory && echo x > f`, `tee`, `cp` and `mv` all wrote there.
+- Scoped rules for programs that write files did too: `tee *`, `git *` and `python3 *`.
+
+MCP tools you allow are not limited by these rules either. Nothing adds a `deny` for other instruction files such as `CLAUDE.md`, though writing them needs an `allow` rule. Nor are locations set outside the executor's environment covered: `autoMemoryDirectory` in managed settings, or a memory variable in the `env` of managed settings or `.claude.json`.
 
 ### Rejected rules
 

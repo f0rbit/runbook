@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Options as SDKOptions } from "@anthropic-ai/claude-agent-sdk";
 import { ok } from "@f0rbit/corpus";
 import type { AgentPermission } from "@f0rbit/runbook";
 import { agent, defineWorkflow } from "@f0rbit/runbook";
 import { z } from "zod";
 import { createEngine } from "../../src/engine";
-import { ClaudeCodeExecutor } from "../../src/providers/claude-code";
+import { ClaudeCodeExecutor, type ClaudeCodeExecutorOpts } from "../../src/providers/claude-code";
 import { mapPermissions } from "../../src/providers/permissions";
 
 const rule = (permission: string, pattern: string, action: AgentPermission["action"]): AgentPermission => ({
@@ -14,15 +17,26 @@ const rule = (permission: string, pattern: string, action: AgentPermission["acti
 	action,
 });
 
-const locked = { permissionMode: "dontAsk" as const, settingSources: [], strictMcpConfig: true };
+const env = { HOME: "/nonexistent/home" };
+const pinned = { autoMemoryDirectory: "/nonexistent/home/.claude/projects" };
+const locked = { permissionMode: "dontAsk" as const, settingSources: [], strictMcpConfig: true, settings: pinned };
 const no_writes = ["Write", "Edit", "NotebookEdit"];
+const lasting = ["CronCreate", "CronDelete", "EnterWorktree"];
+const project_files = [
+	"Edit(//**/.claude/agent-memory/**)",
+	"Edit(//**/.claude/agent-memory-local/**)",
+	"Edit(//**/.claude/launch.json)",
+];
+const under = (root: string) => ["agent-memory", "plans", "projects"].map((name) => `Edit(/${root}/${name}/**)`);
+const memory = [...under("/nonexistent/home/.claude"), ...project_files];
 
-const mapped = (...rules: AgentPermission[]) => mapPermissions(rules);
+const mapped = (...rules: AgentPermission[]) => mapPermissions(rules, env);
 
 /** An executor that records what it would send to the SDK. These tests never start the real one */
-const recordingExecutor = async () => {
+const recordingExecutor = async (opts: ClaudeCodeExecutorOpts = { env }) => {
 	const sent: SDKOptions[] = [];
 	const executor = await ClaudeCodeExecutor.create({
+		...opts,
 		query: ({ options }) => {
 			sent.push(options);
 			return Object.assign((async function* () {})(), { close: () => {} });
@@ -32,8 +46,8 @@ const recordingExecutor = async () => {
 	return { executor: executor.value, sent };
 };
 
-const optionsSentFor = async (permissions: AgentPermission[] | undefined) => {
-	const { executor, sent } = await recordingExecutor();
+const optionsSentFor = async (permissions: AgentPermission[] | undefined, opts?: ClaudeCodeExecutorOpts) => {
+	const { executor, sent } = await recordingExecutor(opts);
 	const session = await executor.createSession({ permissions });
 	if (!session.ok) throw new Error(session.error.kind);
 	await executor.prompt(session.value.id, { text: "hi" });
@@ -48,25 +62,25 @@ describe("mapPermissions", () => {
 
 	test("wildcard pattern means the whole tool", () => {
 		expect(mapped(rule("Read", "*", "allow"), rule("Write", "*", "deny"))).toEqual(
-			ok({ ...locked, allowedTools: ["Read"], disallowedTools: no_writes }),
+			ok({ ...locked, allowedTools: ["Read"], disallowedTools: [...no_writes, ...lasting, ...memory] }),
 		);
 	});
 
 	test("scoped allow keeps its pattern", () => {
 		expect(mapped(rule("Bash", "git *", "allow"))).toEqual(
-			ok({ ...locked, allowedTools: ["Bash(git *)"], disallowedTools: no_writes }),
+			ok({ ...locked, allowedTools: ["Bash(git *)"], disallowedTools: [...no_writes, ...lasting, ...memory] }),
 		);
 	});
 
 	test("scoped deny keeps its pattern", () => {
 		expect(mapped(rule("Bash", "git push *", "deny"))).toEqual(
-			ok({ ...locked, disallowedTools: ["Bash(git push *)", ...no_writes] }),
+			ok({ ...locked, disallowedTools: ["Bash(git push *)", ...no_writes, ...lasting, ...memory] }),
 		);
 	});
 
 	test("allow and deny on the same tool are both passed through", () => {
 		expect(mapped(rule("Bash", "*", "allow"), rule("Bash", "rm *", "deny"))).toEqual(
-			ok({ ...locked, allowedTools: ["Bash"], disallowedTools: ["Bash(rm *)", ...no_writes] }),
+			ok({ ...locked, allowedTools: ["Bash"], disallowedTools: ["Bash(rm *)", ...no_writes, ...lasting, ...memory] }),
 		);
 	});
 
@@ -81,7 +95,9 @@ describe("mapPermissions", () => {
 			ok({
 				permissionMode: "dontAsk",
 				settingSources: [],
+				settings: pinned,
 				allowedTools: ["Edit(src/**)", "WebFetch(domain:example.com)", "mcp__github__get_issue"],
+				disallowedTools: [...lasting, ...memory],
 			}),
 		);
 	});
@@ -123,7 +139,7 @@ describe("mapPermissions", () => {
 });
 
 const optionsFor = (...rules: AgentPermission[]) => {
-	const result = mapPermissions(rules);
+	const result = mapped(...rules);
 	if (!result.ok) throw new Error(result.error.kind);
 	return result.value;
 };
@@ -140,7 +156,7 @@ describe("write tools a step was not allowed", () => {
 		["a NotebookEdit allow", [rule("NotebookEdit", "*", "allow")], ["Write", "Edit"]],
 		["Write and Edit allows", [rule("Write", "*", "allow"), rule("Edit", "*", "allow")], ["NotebookEdit"]],
 	])("with %s, denies the others outright", (_name, rules, denied) => {
-		expect(optionsFor(...rules).disallowedTools).toEqual(denied);
+		expect(optionsFor(...rules).disallowedTools).toEqual([...denied, ...lasting, ...memory]);
 	});
 
 	// An Edit path rule also governs Write and NotebookEdit, so denying either tool would cancel it
@@ -148,14 +164,22 @@ describe("write tools a step was not allowed", () => {
 		["alone", []],
 		["with a Write allow", [rule("Write", "*", "allow")]],
 		["with an Edit allow", [rule("Edit", "*", "allow")]],
-	])("with a scoped Edit allow %s, adds no deny", (_name, others) => {
-		expect(optionsFor(rule("Edit", "src/**", "allow"), ...others).disallowedTools).toBeUndefined();
+	])("with a scoped Edit allow %s, denies only memory", (_name, others) => {
+		expect(optionsFor(rule("Edit", "src/**", "allow"), ...others).disallowedTools).toEqual([...lasting, ...memory]);
 	});
 
 	test("keeps the step's own denies beside a scoped Edit allow", () => {
 		const options = optionsFor(rule("Edit", "src/**", "allow"), rule("Write", "*", "deny"));
 
-		expect(options.disallowedTools).toEqual(["Write"]);
+		expect(options.disallowedTools).toEqual(["Write", ...lasting, ...memory]);
+	});
+});
+
+describe("tools that leave lasting changes", () => {
+	test("are removed unless allowed by name, whatever else is", () => {
+		const options = optionsFor(rule("Edit", "src/**", "allow"), rule("CronCreate", "*", "allow"));
+
+		expect(options.disallowedTools).toEqual(["CronDelete", "EnterWorktree", ...memory]);
 	});
 });
 
@@ -167,6 +191,73 @@ describe("MCP servers", () => {
 
 	test.each(["mcp__github", "mcp__github__*", "mcp__github__get_issue"])("load when %s is allowed", (tool) => {
 		expect(optionsFor(rule(tool, "*", "allow")).strictMcpConfig).toBeUndefined();
+	});
+});
+
+const deniedFor = (environment: Record<string, string>) => {
+	const result = mapPermissions([rule("Read", "*", "allow")], environment);
+	if (!result.ok) throw new Error(result.error.kind);
+	return result.value.disallowedTools?.filter((tool) => ![...no_writes, ...lasting].includes(tool));
+};
+
+describe("memory directories", () => {
+	test("move with CLAUDE_CONFIG_DIR, spaces included", () => {
+		const environment = { ...env, CLAUDE_CONFIG_DIR: "/nonexistent/my claude, v2" };
+
+		expect(deniedFor(environment)).toEqual([...under("/nonexistent/my claude, v2"), ...project_files]);
+		expect(mapPermissions([rule("Read", "*", "allow")], environment)).toMatchObject({
+			value: { settings: { autoMemoryDirectory: "/nonexistent/my claude, v2/projects" } },
+		});
+	});
+
+	test("include the remote and cowork overrides", () => {
+		const environment = {
+			...env,
+			CLAUDE_CODE_REMOTE_MEMORY_DIR: "/nonexistent/remote",
+			CLAUDE_COWORK_MEMORY_PATH_OVERRIDE: "/nonexistent/cowork/",
+		};
+
+		expect(deniedFor(environment)).toEqual([
+			...under("/nonexistent/home/.claude"),
+			...under("/nonexistent/remote"),
+			"Edit(//nonexistent/cowork/**)",
+			...project_files,
+		]);
+	});
+
+	test("are denied both as written and as resolved through a symlink", () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "runbook-memory-")));
+		mkdirSync(join(root, "real"));
+		symlinkSync(join(root, "real"), join(root, "link"));
+
+		const denied = deniedFor({ CLAUDE_CONFIG_DIR: join(root, "link") });
+		rmSync(root, { recursive: true, force: true });
+
+		expect(denied).toEqual(expect.arrayContaining([...under(join(root, "link")), ...under(join(root, "real"))]));
+	});
+
+	test.each([
+		["a relative config dir", { CLAUDE_CONFIG_DIR: ".claude" }],
+		["an empty config dir", { CLAUDE_CONFIG_DIR: "" }],
+		["a relative remote memory dir", { CLAUDE_CODE_REMOTE_MEMORY_DIR: "memory" }],
+		["a glob character", { CLAUDE_CONFIG_DIR: "/nonexistent/a*b" }],
+		["a question mark", { CLAUDE_CONFIG_DIR: "/nonexistent/a?b" }],
+		["a bracket", { CLAUDE_CONFIG_DIR: "/nonexistent/[a]" }],
+		["a parenthesis", { HOME: "/nonexistent/home (old)" }],
+		["a backslash", { CLAUDE_CONFIG_DIR: "/nonexistent/a\\b" }],
+		["a newline", { CLAUDE_CONFIG_DIR: "/nonexistent/a\nb" }],
+	])("fail the session with %s", async (_name, extra) => {
+		const { executor } = await recordingExecutor({ env: { ...env, ...extra } });
+
+		const session = await executor.createSession({ permissions: [rule("Read", "*", "allow")] });
+
+		expect(session).toMatchObject({ ok: false, error: { kind: "session_failed" } });
+		if (session.ok || session.error.kind !== "session_failed") return;
+		expect(session.error.cause).toContain("memory");
+	});
+
+	test("are not examined for a step without permissions", () => {
+		expect(mapPermissions([], { CLAUDE_CONFIG_DIR: "relative" })).toEqual(ok({}));
 	});
 });
 
@@ -213,7 +304,7 @@ describe("ClaudeCodeExecutor.prompt SDK options", () => {
 		["no permissions", undefined],
 		["an empty permission list", []],
 	])("with %s, restricts nothing", async (_name, permissions) => {
-		const options = await optionsSentFor(permissions);
+		const options = await optionsSentFor(permissions, {});
 
 		expect(Object.keys(options ?? {})).toEqual(["sessionId"]);
 	});
@@ -223,6 +314,12 @@ describe("ClaudeCodeExecutor.prompt SDK options", () => {
 
 		expect(options).toMatchObject({ ...locked, allowedTools: ["Bash(git log *)"] });
 		expect(options?.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+		expect(options?.env?.HOME).toBe(env.HOME);
+	});
+
+	test("with no environment given, starts Claude Code with this process's", async () => {
+		const options = await optionsSentFor([rule("Read", "*", "allow")], {});
+
 		expect(options?.env?.PATH).toBe(process.env.PATH);
 	});
 });

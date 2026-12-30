@@ -12,12 +12,15 @@ import type {
 	CreateSessionOpts,
 	PromptOpts,
 } from "@f0rbit/runbook";
+import type { Environment } from "./memory";
 import { mapPermissions, type PermissionOptions } from "./permissions";
 
 type AgentQuery = AsyncIterable<SDKMessage> & Pick<Query, "close">;
 
 export type ClaudeCodeExecutorOpts = {
 	api_key?: string;
+	/** What Claude Code is started with. Defaults to this process's environment */
+	env?: Environment;
 	/** Replaces the SDK's `query`, so tests can run without starting Claude Code */
 	query?: (params: { prompt: string; options: SDKOptions }) => AgentQuery;
 };
@@ -41,7 +44,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 	}
 
 	async createSession(opts: CreateSessionOpts): Promise<Result<AgentSession, AgentError>> {
-		const permission_options = mapPermissions(opts.permissions);
+		const permission_options = mapPermissions(opts.permissions, this.opts.env);
 		if (!permission_options.ok) return permission_options;
 
 		const id = crypto.randomUUID();
@@ -79,7 +82,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 			...(opts.model ? { model: opts.model.model_id } : {}),
 			...(opts.agent_type ? { agent: opts.agent_type } : {}),
 			...(session.used ? { resume: session_id } : { sessionId: session_id }),
-			...(Object.keys(env).length > 0 ? { env: { ...process.env, ...env } } : {}),
+			...(this.opts.env || Object.keys(env).length > 0 ? { env: { ...(this.opts.env ?? process.env), ...env } } : {}),
 		};
 
 		const q = (this.opts.query ?? query)({ prompt: opts.text, options: sdk_options });
