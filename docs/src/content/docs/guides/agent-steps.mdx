@@ -213,7 +213,7 @@ agent_opts: {
 ### What the rules do
 
 - **`allow` pre-approves. It does not restrict.** A call that matches runs without asking.
-- **`deny` blocks**, and wins over any `allow` for the same call. A whole-tool deny removes the tool from the agent.
+- **`deny` blocks**, and wins over any `allow` for the same call. A whole-tool deny (`"*"`) removes the tool from the agent. A scoped deny blocks only the calls that match its pattern: `git push *` leaves `Bash` available for other commands.
 - **Other calls that need approval are denied.** The session runs in the SDK's `dontAsk` mode.
 - **Calls that need no approval still run**, listed or not. These include reading files in the working directory, read-only shell commands such as `ls` and `cat`, and starting subagents. Use a `deny` rule to block them. Subagents run under the same rules.
 
@@ -230,7 +230,35 @@ So `{ permission: "Read", pattern: "src/**", action: "allow" }` does not stop th
 
 A broad `Bash` pattern allows more than it may seem to: `git *` includes `git -c ...`, which can run any program.
 
-A scoped `Bash` allow rule is not always enough for commands that change files. `touch`, `mkdir`, `cp` and `rm` were denied despite a matching rule in testing with Claude Code 2.1.126. Allow `Write` or `Edit` paths and let the agent use its file tools instead.
+Scoped `Bash` allow rules do not cover `touch`, `mkdir`, `cp` or `rm`: in testing with Claude Code 2.1.126 they were denied even with a matching scoped rule. Allow `Edit` paths and let the agent use its file tools instead.
+
+### Writing files
+
+A step with permissions can only use the file-writing tools (`Write`, `Edit`, `NotebookEdit`) it was allowed. The executor adds a whole-tool `deny` for the rest.
+
+| Your `allow` rules | Added `deny` rules |
+|--------------------|--------------------|
+| No `Write`, `Edit` or `NotebookEdit` rule | `Write`, `Edit`, `NotebookEdit` |
+| Whole-tool (`"*"`) rules for some of the three | The others |
+| Any `Edit` rule with a path | None |
+
+An `Edit` path rule also covers `Write` and `NotebookEdit`, so denying those tools would cancel it. A whole-tool `Edit` rule covers only `Edit`.
+
+#### Memory directories are still writable
+
+Claude Code lets an agent write into its own memory directories (`~/.claude/projects/<project>/memory/` and `~/.claude/agent-memory/`) with no `allow` rule, and later sessions can load those files. In testing with Claude Code 2.1.126, the denies above do not close this:
+
+- **Shell redirects, on any step with `Bash`, including a read-only one with no `Bash` rule.** `echo x > ~/.claude/agent-memory/f` runs, as do `printf` and `cat` redirected the same way. Redirects to other places under `~/.claude` were denied.
+- **File tools a step was given,** either under an `Edit` path rule such as `src/**` or allowed outright.
+
+To close it, add these two rules. They blocked both routes in testing, and `src/**` writes still worked:
+
+```typescript
+{ permission: "Edit", pattern: "~/.claude/agent-memory/**", action: "deny" },
+{ permission: "Edit", pattern: "~/.claude/projects/**", action: "deny" },
+```
+
+If you set `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude`, written as `//` followed by its absolute path without the leading slash. A broad `Bash` allow can still write anywhere by running a program.
 
 ### Rejected rules
 
@@ -252,12 +280,16 @@ When a step has permissions, the executor loads no user, project or local settin
 
 - `CLAUDE.md` files, and skills, subagents, hooks and plugins defined in settings, are not loaded. An `agent_type` that names a filesystem subagent will not be found.
 - `deny` rules in your settings files do not apply. Repeat any you need in `permissions`.
-- MCP servers and `env` or `apiKeyHelper` values configured in those settings, or in `.mcp.json`, are not available. Connectors from a claude.ai login are not controlled by settings and can still load; their tools need an `allow` rule like any other.
-- Auto memory is turned off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). Otherwise it is loaded, and can be written without approval, whatever the settings.
+- MCP servers and `env` or `apiKeyHelper` values configured in those settings, or in `.mcp.json`, are not available.
+- Auto memory is not loaded (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). Otherwise it is, whatever the settings.
 
-One gap remains: Claude Code 2.1.126 lets the agent write into its own memory directories (`~/.claude/projects/<project>/memory/` and `~/.claude/agent-memory/`) without an `allow` rule. Later sessions in that project can load those files. A `Write` deny rule with pattern `"*"` blocks the write.
+### MCP servers and claude.ai connectors
 
-Managed (organisation policy) settings still apply.
+A step with permissions runs with `strictMcpConfig`, so connectors from a claude.ai login are not loaded.
+
+The exception: if any `allow` rule names an `mcp__` tool or server, strict mode is left off and **all** your claude.ai connectors load, not just the one named. Calls that need approval are still denied unless a rule allows them.
+
+Managed (organisation policy) settings still apply. If your organisation deploys a managed MCP configuration, Claude Code refuses strict mode and a step with permissions fails, unless it allows an `mcp__` tool.
 
 A step with no `permissions` (or an empty array) runs with the SDK's defaults, including all of your settings files.
 

@@ -14,7 +14,8 @@ const rule = (permission: string, pattern: string, action: AgentPermission["acti
 	action,
 });
 
-const locked = { permissionMode: "dontAsk" as const, settingSources: [] };
+const locked = { permissionMode: "dontAsk" as const, settingSources: [], strictMcpConfig: true };
+const no_writes = ["Write", "Edit", "NotebookEdit"];
 
 const mapped = (...rules: AgentPermission[]) => mapPermissions(rules);
 
@@ -47,23 +48,25 @@ describe("mapPermissions", () => {
 
 	test("wildcard pattern means the whole tool", () => {
 		expect(mapped(rule("Read", "*", "allow"), rule("Write", "*", "deny"))).toEqual(
-			ok({ ...locked, allowedTools: ["Read"], disallowedTools: ["Write"] }),
+			ok({ ...locked, allowedTools: ["Read"], disallowedTools: no_writes }),
 		);
 	});
 
 	test("scoped allow keeps its pattern", () => {
-		expect(mapped(rule("Bash", "git *", "allow"))).toEqual(ok({ ...locked, allowedTools: ["Bash(git *)"] }));
+		expect(mapped(rule("Bash", "git *", "allow"))).toEqual(
+			ok({ ...locked, allowedTools: ["Bash(git *)"], disallowedTools: no_writes }),
+		);
 	});
 
 	test("scoped deny keeps its pattern", () => {
 		expect(mapped(rule("Bash", "git push *", "deny"))).toEqual(
-			ok({ ...locked, disallowedTools: ["Bash(git push *)"] }),
+			ok({ ...locked, disallowedTools: ["Bash(git push *)", ...no_writes] }),
 		);
 	});
 
 	test("allow and deny on the same tool are both passed through", () => {
 		expect(mapped(rule("Bash", "*", "allow"), rule("Bash", "rm *", "deny"))).toEqual(
-			ok({ ...locked, allowedTools: ["Bash"], disallowedTools: ["Bash(rm *)"] }),
+			ok({ ...locked, allowedTools: ["Bash"], disallowedTools: ["Bash(rm *)", ...no_writes] }),
 		);
 	});
 
@@ -75,7 +78,11 @@ describe("mapPermissions", () => {
 				rule("mcp__github__get_issue", "*", "allow"),
 			),
 		).toEqual(
-			ok({ ...locked, allowedTools: ["Edit(src/**)", "WebFetch(domain:example.com)", "mcp__github__get_issue"] }),
+			ok({
+				permissionMode: "dontAsk",
+				settingSources: [],
+				allowedTools: ["Edit(src/**)", "WebFetch(domain:example.com)", "mcp__github__get_issue"],
+			}),
 		);
 	});
 
@@ -112,6 +119,54 @@ describe("mapPermissions", () => {
 		if (result.ok || result.error.kind !== "unsupported_permission") return;
 		expect(result.error.rule).toEqual(bad);
 		expect(result.error.reason).toContain(why);
+	});
+});
+
+const optionsFor = (...rules: AgentPermission[]) => {
+	const result = mapPermissions(rules);
+	if (!result.ok) throw new Error(result.error.kind);
+	return result.value;
+};
+
+describe("write tools a step was not allowed", () => {
+	test.each([
+		["no write rule", [rule("Read", "*", "allow")], ["Write", "Edit", "NotebookEdit"]],
+		["only a deny rule", [rule("WebFetch", "*", "deny")], ["WebFetch", "Write", "Edit", "NotebookEdit"]],
+		["a Bash allow", [rule("Bash", "git *", "allow")], ["Write", "Edit", "NotebookEdit"]],
+		["an Edit deny", [rule("Edit", "*", "deny")], ["Edit", "Write", "NotebookEdit"]],
+		["a scoped Edit deny", [rule("Edit", "src/**", "deny")], ["Edit(src/**)", "Write", "Edit", "NotebookEdit"]],
+		["a Write allow", [rule("Write", "*", "allow")], ["Edit", "NotebookEdit"]],
+		["an Edit allow", [rule("Edit", "*", "allow")], ["Write", "NotebookEdit"]],
+		["a NotebookEdit allow", [rule("NotebookEdit", "*", "allow")], ["Write", "Edit"]],
+		["Write and Edit allows", [rule("Write", "*", "allow"), rule("Edit", "*", "allow")], ["NotebookEdit"]],
+	])("with %s, denies the others outright", (_name, rules, denied) => {
+		expect(optionsFor(...rules).disallowedTools).toEqual(denied);
+	});
+
+	// An Edit path rule also governs Write and NotebookEdit, so denying either tool would cancel it
+	test.each([
+		["alone", []],
+		["with a Write allow", [rule("Write", "*", "allow")]],
+		["with an Edit allow", [rule("Edit", "*", "allow")]],
+	])("with a scoped Edit allow %s, adds no deny", (_name, others) => {
+		expect(optionsFor(rule("Edit", "src/**", "allow"), ...others).disallowedTools).toBeUndefined();
+	});
+
+	test("keeps the step's own denies beside a scoped Edit allow", () => {
+		const options = optionsFor(rule("Edit", "src/**", "allow"), rule("Write", "*", "deny"));
+
+		expect(options.disallowedTools).toEqual(["Write"]);
+	});
+});
+
+describe("MCP servers", () => {
+	test("are limited to the SDK's own unless an MCP tool is allowed", () => {
+		expect(optionsFor(rule("Read", "*", "allow")).strictMcpConfig).toBe(true);
+		expect(optionsFor(rule("mcp__github__get_issue", "*", "deny")).strictMcpConfig).toBe(true);
+	});
+
+	test.each(["mcp__github", "mcp__github__*", "mcp__github__get_issue"])("load when %s is allowed", (tool) => {
+		expect(optionsFor(rule(tool, "*", "allow")).strictMcpConfig).toBeUndefined();
 	});
 });
 

@@ -5,7 +5,7 @@ import type { AgentError, AgentPermission } from "@f0rbit/runbook";
 
 export type PermissionOptions = Pick<
 	SDKOptions,
-	"allowedTools" | "disallowedTools" | "permissionMode" | "settingSources"
+	"allowedTools" | "disallowedTools" | "permissionMode" | "settingSources" | "strictMcpConfig"
 >;
 
 // A deny rule naming a tool the SDK does not know blocks nothing, so a typo must not get through
@@ -91,6 +91,16 @@ const unenforceable = (rule: AgentPermission): string | undefined => {
 const toSdkRule = ({ permission, pattern }: AgentPermission): string =>
 	pattern === "*" ? permission : `${permission}(${pattern})`;
 
+const WRITE_TOOLS = ["Write", "Edit", "NotebookEdit"];
+
+// Claude Code lets the file tools write to its memory directories with no allow rule, so the tools a
+// step was not allowed are removed. A path-scoped Edit allow also covers Write and NotebookEdit, so
+// denying any of them would cancel it. Bash redirects into those directories are not stopped here
+const unallowedWriters = (allows: AgentPermission[]): string[] => {
+	if (allows.some((p) => p.permission === "Edit" && p.pattern !== "*")) return [];
+	return WRITE_TOOLS.filter((tool) => !allows.some((p) => p.permission === tool));
+};
+
 export const mapPermissions = (permissions: AgentPermission[] | undefined): Result<PermissionOptions, AgentError> => {
 	if (!permissions?.length) return ok({});
 
@@ -100,18 +110,19 @@ export const mapPermissions = (permissions: AgentPermission[] | undefined): Resu
 	})[0];
 	if (rejected) return err({ kind: "unsupported_permission", ...rejected });
 
-	const rulesFor = (action: AgentPermission["action"]) => {
-		const rules = permissions.filter((p) => p.action === action).map(toSdkRule);
-		return rules.length > 0 ? rules : undefined;
-	};
-	const allowed = rulesFor("allow");
-	const disallowed = rulesFor("deny");
+	const allows = permissions.filter((p) => p.action === "allow");
+	const denies = permissions.filter((p) => p.action === "deny");
+	const allowed = allows.map(toSdkRule);
+	const disallowed = [...new Set([...denies.map(toSdkRule), ...unallowedWriters(allows)])];
+	// Strict mode skips claude.ai connectors, the only MCP servers these sessions would otherwise load
+	const uses_mcp = allows.some((p) => p.permission.startsWith("mcp__"));
 
 	// Filesystem settings can add allow rules or a looser default mode, so none are loaded
 	return ok({
 		permissionMode: "dontAsk",
 		settingSources: [],
-		...(allowed ? { allowedTools: allowed } : {}),
-		...(disallowed ? { disallowedTools: disallowed } : {}),
+		...(uses_mcp ? {} : { strictMcpConfig: true }),
+		...(allowed.length > 0 ? { allowedTools: allowed } : {}),
+		...(disallowed.length > 0 ? { disallowedTools: disallowed } : {}),
 	});
 };
