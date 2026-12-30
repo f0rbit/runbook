@@ -121,7 +121,12 @@ const llmsTxt = `# @f0rbit/runbook
 
 ## Installation
 
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+Run it from a clone of the repo (details: https://f0rbit.github.io/runbook/getting-started/installation/):
+
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 
 ## Core Concepts
 
@@ -132,8 +137,8 @@ bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
 
 ## Packages
 
-| Package | npm | Description |
-|---------|-----|-------------|
+| Directory | Package | Description |
+|-----------|---------|-------------|
 | core | @f0rbit/runbook | SDK: types, step builders, workflow builder, trace types |
 | server | @f0rbit/runbook-server | Hono HTTP server: engine, providers, routes, state |
 | cli | @f0rbit/runbook-cli | Thin CLI client: HTTP client, command handlers, config |

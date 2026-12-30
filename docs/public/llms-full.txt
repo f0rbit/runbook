@@ -16,12 +16,18 @@ Runbook lets you define workflows as pipelines of typed steps. Each step has Zod
 
 ## Quick Start
 
+Run it from a clone of the repo ([details](https://f0rbit.github.io/runbook/getting-started/installation/)):
+
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
 ```typescript
 import { agent, defineWorkflow } from "@f0rbit/runbook";
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
 import { createEngine } from "@f0rbit/runbook-server";
 import { ok } from "@f0rbit/corpus";
 import { z } from "zod";
@@ -42,19 +48,22 @@ const workflow = defineWorkflow(z.object({ code: z.string() }))
   .pipe(analyze, (wf_input) => ({ code: wf_input.code }))
   .done("code-review", IssueSchema);
 
-// Run it
-const engine = createEngine({ providers: { agent: myAgentExecutor } });
+// Run it with a scripted agent (no API key). Use ClaudeCodeExecutor for a real model.
+const agent_executor = new InMemoryAgentExecutor();
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+
+const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 
 if (result.ok) {
-  console.log(result.value.output); // { issues: [...], severity: "low" }
+  console.log(result.value.output); // { issues: [], severity: "low" }
 }
 ```
 
 ## Packages
 
-| Package | npm | Description |
-|---------|-----|-------------|
+| Directory | Package | Description |
+|-----------|---------|-------------|
 | `packages/core` | `@f0rbit/runbook` | SDK: types, step builders, workflow builder, trace types |
 | `packages/server` | `@f0rbit/runbook-server` | Hono HTTP server: engine, providers, routes, state |
 | `packages/cli` | `@f0rbit/runbook-cli` | Thin CLI client: HTTP client, command handlers, config |
@@ -814,7 +823,7 @@ curl -fsSL https://bun.sh/install | bash
 
 ## Packages
 
-The project is split into focused packages — install only what you need.
+The project is split into focused packages.
 
 | Package | Description |
 |---------|-------------|
@@ -823,44 +832,23 @@ The project is split into focused packages — install only what you need.
 | `@f0rbit/runbook-cli` | Thin CLI client — HTTP client, command handlers, config |
 | `@f0rbit/runbook-git-store` | Git-based artifact store for workflow traces and agent sessions |
 
-### Peer dependencies
+## Install from a clone
 
-All packages expect `zod` and `@f0rbit/corpus` as peer dependencies:
-
-- **zod** — schema definitions and runtime validation
-- **@f0rbit/corpus** — `Result<T, E>` types for error handling without exceptions
-
-## Typical install
-
-Most users need the core SDK, the server (which includes the engine), and the peer dependencies:
+The runbook packages aren't on npm yet, so run them from a clone of the repo:
 
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
-Install the CLI globally to run workflows from the terminal:
+- The loop registers each package with your local Bun and puts the `runbook` command in `~/.bun/bin`. If your shell can't find `runbook`, add Bun's bin directory to your `PATH` (and to your shell profile to keep it): `export PATH="$(bun pm bin -g):$PATH"`.
+- The last line adds the two libraries your workflows use: **zod** (v3) for schemas and **@f0rbit/corpus** for `Result<T, E>` types. It also links the core SDK and the server (which includes the engine) into your project. `--save` records the links in your `package.json`, so a later `bun install` keeps them.
+- Linked packages run straight from the clone, so keep it in place.
+- They ship as TypeScript source, so `tsc` checks runbook's files with your settings. They don't yet pass `noUncheckedIndexedAccess`, which `bun init` turns on; set it to `false` in your `tsconfig.json`.
 
-```bash
-bun add -g @f0rbit/runbook-cli
-```
-
-### Individual packages
-
-Install packages individually if you only need a subset:
-
-```bash
-# Core SDK only (for defining workflows and types)
-bun add @f0rbit/runbook
-
-# Server (engine + HTTP routes)
-bun add @f0rbit/runbook-server
-
-# CLI client
-bun add @f0rbit/runbook-cli
-
-# Git-based artifact store
-bun add @f0rbit/runbook-git-store
-```
+Keep your workflows and `runbook.config.ts` in your project. Run `runbook serve` from that directory, then use `runbook run` from a second terminal.
 
 ## Development setup
 
@@ -897,11 +885,18 @@ This guide walks you through building a code review workflow that sends code to 
 
 ## Install
 
+Run it from a clone of the repo ([details](/runbook/getting-started/installation/)):
+
 ```bash
-bun add @f0rbit/runbook @f0rbit/runbook-server zod @f0rbit/corpus
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
 ```
 
 ## Define an agent step
+
+Put the snippets from here on into one file, `review.ts`, in your project.
 
 Every step starts with Zod schemas that define its input and output. The engine validates data at every boundary — if a schema doesn't match, you get a typed error, not a runtime crash.
 
@@ -953,12 +948,19 @@ You can chain multiple `.pipe()` calls — each step receives the workflow input
 
 ## Create an engine and run
 
-The engine dispatches each step to the appropriate provider. Agent steps need an `AgentExecutor`, shell steps need a `ShellProvider`, and so on.
+The engine dispatches each step to the appropriate provider. Agent steps need an `AgentExecutor`, shell steps need a `ShellProvider`, and so on. To try the workflow without an API key, use the in-memory executor, which replies with a scripted response.
 
 ```typescript
-const engine = createEngine({ providers: { agent: myAgentExecutor } });
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
+
+const agent_executor = new InMemoryAgentExecutor();
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+
+const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 ```
+
+To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`.
 
 `createEngine()` accepts a providers object — pass in implementations for each step type your workflow uses. The engine never calls external APIs directly; everything goes through providers, which makes the system testable and swappable.
 
@@ -968,7 +970,7 @@ Results use the `Result<T, E>` pattern from `@f0rbit/corpus`. No exceptions — 
 
 ```typescript
 if (result.ok) {
-  console.log(result.value.output);      // { issues: [...], severity: "low" }
+  console.log(result.value.output);      // { issues: [], severity: "low" }
   console.log(result.value.trace);       // Full typed event stream
   console.log(result.value.duration_ms); // Execution time
 } else {
@@ -981,6 +983,8 @@ if (result.ok) {
 - **`result.value.trace`** — a typed event stream capturing every step execution, timing, and agent interaction
 - **`result.value.duration_ms`** — total wall-clock execution time
 - **`result.error`** — on failure, a typed `WorkflowError` describing what went wrong and where
+
+Run the file with `bun review.ts`.
 
 ## Next steps
 
@@ -3259,10 +3263,12 @@ test("POST /workflows/:id/run", async () => {
 
 ## @f0rbit/runbook-cli (packages/cli.mdx)
 
-The CLI package provides the `runbook` command. Published as `@f0rbit/runbook-cli` on npm.
+The CLI package provides the `runbook` command.
+
+Run it from a clone of the repo. The [clone setup](/runbook/getting-started/installation/) registers the command; to register only the CLI again, run this from the clone:
 
 ```bash
-bun add -g @f0rbit/runbook-cli
+(cd packages/cli && bun link)
 ```
 
 The CLI is a thin HTTP client — all workflow execution happens in the server process. It uses raw `process.argv` parsing with no CLI framework dependency.
@@ -3480,10 +3486,12 @@ export default defineConfig({
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The core SDK package. Published as `@f0rbit/runbook` on npm.
+The core SDK package, `@f0rbit/runbook`.
+
+Run it from a clone of the repo. After the [clone setup](/runbook/getting-started/installation/), link it in your project:
 
 ```bash
-bun add @f0rbit/runbook
+bun link --save @f0rbit/runbook
 ```
 
 ## Subpath Exports
@@ -3843,10 +3851,12 @@ checkpoints.prompted; // Array of { message }
 
 ## @f0rbit/runbook-git-store (packages/git-store.mdx)
 
-Git-based artifact store for workflow traces and agent sessions. Published as `@f0rbit/runbook-git-store` on npm.
+Git-based artifact store for workflow traces and agent sessions.
+
+Run it from a clone of the repo. After the [clone setup](/runbook/getting-started/installation/), link it in your project:
 
 ```bash
-bun add @f0rbit/runbook-git-store
+bun link --save @f0rbit/runbook-git-store
 ```
 
 Runs are stored under `refs/runbook/runs/<run-id>` — invisible to `git log` since they live outside the normal commit graph. Uses raw git commands (`git hash-object`, `git mktree`, `git update-ref`) with no git library dependency.
@@ -4123,10 +4133,12 @@ This approach gives you:
 
 ## @f0rbit/runbook-server (packages/server.mdx)
 
-The server package runs the workflow execution engine and exposes an HTTP API. Published as `@f0rbit/runbook-server` on npm.
+The server package runs the workflow execution engine and exposes an HTTP API.
+
+Run it from a clone of the repo. After the [clone setup](/runbook/getting-started/installation/), link it in your project:
 
 ```bash
-bun add @f0rbit/runbook-server
+bun link --save @f0rbit/runbook-server
 ```
 
 ---
@@ -4736,7 +4748,7 @@ Hono HTTP server that hosts the execution engine, manages run state, and dispatc
 
 ### CLI — `@f0rbit/runbook-cli`
 
-Thin HTTP client published as the `runbook` binary. No business logic — all execution happens server-side.
+Thin HTTP client that provides the `runbook` binary. No business logic — all execution happens server-side.
 
 **Responsibilities:**
 - Submit workflow runs to the server
