@@ -48,7 +48,7 @@ const review = agent({
 });
 ```
 
-The agent must respond with valid JSON. If parsing or validation fails, the engine returns an `agent_parse_error`.
+The agent must respond with valid JSON. If parsing or validation fails, the engine re-prompts once, then returns an `agent_parse_error`.
 
 ### Build Mode
 
@@ -62,9 +62,7 @@ const implement = agent({
     files_changed: z.array(z.string()),
   }),
   prompt: (input) => `Implement: ${input.spec}`,
-  agent_opts: {
-    output_mode: "build",
-  },
+  mode: "build",
 });
 ```
 
@@ -125,7 +123,7 @@ agent_opts: {
 }
 ```
 
-The executor implementation decides what `agent_type` means. For example, a Claude Code executor might configure different permissions or tool sets based on the type.
+The executor implementation decides what `agent_type` means. `ClaudeCodeExecutor` passes it to the Claude Agent SDK as the `agent` option.
 
 ## AgentExecutor Interface
 
@@ -198,15 +196,13 @@ type AgentPermission = {
 };
 ```
 
-Permissions are passed to `createSession` and enforced by the executor implementation. For example:
+Permissions are passed to `createSession` and interpreted by the executor implementation. `ClaudeCodeExecutor` reads `permission` as a tool name: `allow` entries become the SDK's `allowedTools` and `deny` entries its `disallowedTools`. It ignores `pattern` and `ask`, so a rule cannot be scoped to particular paths. For example:
 
 ```typescript
 agent_opts: {
   permissions: [
-    { permission: "file:read", pattern: "src/**", action: "allow" },
-    { permission: "file:write", pattern: "src/**", action: "allow" },
-    { permission: "file:write", pattern: ".env*", action: "deny" },
-    { permission: "shell:exec", pattern: "*", action: "ask" },
+    { permission: "Read", pattern: "*", action: "allow" },
+    { permission: "Bash", pattern: "*", action: "deny" },
   ],
 }
 ```
@@ -254,9 +250,9 @@ const implement = agent({
   output: z.object({ files_changed: z.array(z.string()) }),
   prompt: (input) =>
     `Implement ${input.spec}. Relevant files: ${input.files.join(", ")}`,
+  mode: "build",
   agent_opts: {
     agent_type: "coder",
-    output_mode: "build",
     system_prompt_file: "./prompts/coder.md",
   },
 });

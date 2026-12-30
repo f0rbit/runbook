@@ -27,11 +27,13 @@ refs/runbook/runs/<run-id>/
     <step-id>/
       input.json     — step input
       output.json    — step output
-      prompt.txt     — agent prompt (agent steps only)
-      response.json  — agent response (agent steps only)
+      prompt.txt     — agent prompt (only if you pass it to store())
+      response.json  — agent response (only if you pass it to store())
 ```
 
 Every file is a git blob, every directory is a git tree. The run ref points to the root tree object.
+
+The server stores only `input.json` and `output.json` per step. Its agent prompts and responses are in `trace.json`.
 
 ## Storing Runs
 
@@ -76,8 +78,8 @@ runbook diff <run-id-1> <run-id-2>
 
 ```typescript
 const runs = await store.list();
-const run = await store.get("run-123");
-const step = await store.getStep("run-123", "analyze");
+const trace = await store.getTrace("run-123");
+const step = await store.getStepArtifacts("run-123", "analyze");
 ```
 
 ## Push and Pull
@@ -148,7 +150,7 @@ export default defineConfig({
 });
 ```
 
-When enabled, the server automatically stores every workflow run after completion.
+When enabled, the server automatically stores each run when it succeeds or fails (not when cancelled), and when it pauses at a checkpoint.
 
 ---
 

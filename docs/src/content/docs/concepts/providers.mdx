@@ -3,8 +3,6 @@ title: "Providers"
 description: "Provider pattern for external I/O — ShellProvider, AgentExecutor, CheckpointProvider — with swappable implementations for production and testing."
 ---
 
-# Providers
-
 All external I/O in runbook is behind provider interfaces. The engine dispatches to providers — it never calls `Bun.spawn`, LLM APIs, or stdin directly. This makes every workflow fully testable with in-memory fakes.
 
 ## Overview
@@ -12,7 +10,7 @@ All external I/O in runbook is behind provider interfaces. The engine dispatches
 | Provider | Step type | Production | Testing |
 |----------|-----------|------------|---------|
 | `ShellProvider` | `shell()` | `BunShellProvider` | `InMemoryShellProvider` |
-| `AgentExecutor` | `agent()` | `OpenCodeExecutor` | `InMemoryAgentExecutor` |
+| `AgentExecutor` | `agent()` | `ClaudeCodeExecutor` | `InMemoryAgentExecutor` |
 | `CheckpointProvider` | `checkpoint()` | `createServerCheckpointProvider()` | `InMemoryCheckpointProvider` |
 
 Production implementations live in `@f0rbit/runbook-server`. In-memory fakes live in `@f0rbit/runbook/test`.
@@ -56,7 +54,7 @@ type ShellError = {
 
 ### BunShellProvider
 
-Production implementation from `@f0rbit/runbook-server`. Spawns real processes via Bun's shell API.
+Production implementation from `@f0rbit/runbook-server`. Spawns real processes with `Bun.spawn` and `sh -c`.
 
 ```typescript
 import { BunShellProvider } from "@f0rbit/runbook-server";
@@ -71,12 +69,10 @@ Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured respo
 
 ```typescript
 import { InMemoryShellProvider } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const shell = new InMemoryShellProvider({
-  "eslint src/": ok({ stdout: "", stderr: "", exit_code: 0 }),
-  "bun test": ok({ stdout: "3 tests passed", stderr: "", exit_code: 0 }),
-});
+const shell = new InMemoryShellProvider();
+shell.on("eslint src/", { stdout: "" });
+shell.on(/bun test/, { stdout: "3 tests passed", exit_code: 0 });
 ```
 
 ---
@@ -101,64 +97,70 @@ type AgentExecutor = {
 
 ```typescript
 type CreateSessionOpts = {
+  title?: string;
   system_prompt?: string;
   working_directory?: string;
-  model?: { provider_id: string; model_id: string };
-  agent_type?: string;
   permissions?: AgentPermission[];
 };
 
 type AgentSession = {
-  session_id: string;
+  id: string;
+  created_at: Date;
 };
 
 type PromptOpts = {
-  prompt: string;
-  output_schema?: z.ZodType;
+  text: string;
+  system_prompt?: string;
+  model?: { provider_id: string; model_id: string };
+  agent_type?: string;
+  timeout_ms?: number;
+  signal?: AbortSignal;
+  working_directory?: string;
 };
 
 type AgentResponse = {
+  session_id: string;
   text: string;
-  metadata?: Record<string, unknown>;
+  metadata: {
+    files_changed?: string[];
+    tool_calls?: AgentToolCall[];
+    tokens_used?: { input: number; output: number };
+    duration_ms: number;
+  };
 };
 
 type AgentError =
-  | { kind: "agent_session_error"; cause: string }
-  | { kind: "agent_prompt_error"; session_id: string; cause: string }
-  | { kind: "agent_timeout"; session_id: string; timeout_ms: number };
+  | { kind: "connection_failed"; cause: string }
+  | { kind: "session_failed"; cause: string }
+  | { kind: "prompt_failed"; session_id: string; cause: string }
+  | { kind: "timeout"; session_id: string; timeout_ms: number };
 ```
 
-### OpenCodeExecutor
+### ClaudeCodeExecutor
 
-Production implementation from `@f0rbit/runbook-server`. Dispatches to OpenCode AI agent sessions.
+Production implementation from `@f0rbit/runbook-server`, built on `@anthropic-ai/claude-agent-sdk`. It reads `ANTHROPIC_API_KEY` from the environment unless you pass `api_key`.
 
 ```typescript
-import { OpenCodeExecutor } from "@f0rbit/runbook-server";
+import { ClaudeCodeExecutor } from "@f0rbit/runbook-server";
 
-const executor = new OpenCodeExecutor({
-  base_url: "http://localhost:3000",
-});
+const created = await ClaudeCodeExecutor.create();
+if (created.ok) {
+  const executor = created.value;
+}
 ```
 
 ### InMemoryAgentExecutor
 
-Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured responses and tracks session creation for test assertions.
+Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured responses and tracks session creation for test assertions. Patterns match against the prompt text.
 
 ```typescript
 import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const executor = new InMemoryAgentExecutor({
-  responses: {
-    review: ok({
-      text: JSON.stringify({ approved: true, comments: [] }),
-      metadata: {},
-    }),
-  },
-});
+const executor = new InMemoryAgentExecutor();
+executor.on(/Review/, { text: JSON.stringify({ approved: true, comments: [] }) });
 
 // After running a workflow, inspect session creation:
-console.log(executor.created_sessions); // [{ system_prompt: "...", ... }]
+console.log(executor.created_sessions); // [{ id: "test-session-1", opts: { ... } }]
 ```
 
 ---
@@ -186,12 +188,15 @@ type CheckpointError =
 
 ### createServerCheckpointProvider()
 
-Production implementation from `@f0rbit/runbook-server`. Bridges the engine's checkpoint flow with an HTTP endpoint — the engine pauses, the server exposes a POST endpoint, and the CLI prompts the user via stdin.
+Production implementation from `@f0rbit/runbook-server`. Bridges the engine's checkpoint flow with an HTTP endpoint — the engine pauses, the server exposes a POST endpoint, and the CLI prompts the user via stdin. It takes a registry that receives each pending checkpoint; the server creates one per run.
 
 ```typescript
 import { createServerCheckpointProvider } from "@f0rbit/runbook-server";
 
-const checkpoint_provider = createServerCheckpointProvider();
+const pending = new Map<string, PendingCheckpoint>();
+const checkpoint_provider = createServerCheckpointProvider({
+  register: (checkpoint_id, entry) => pending.set(checkpoint_id, entry),
+});
 ```
 
 ### InMemoryCheckpointProvider
@@ -200,11 +205,9 @@ Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured respo
 
 ```typescript
 import { InMemoryCheckpointProvider } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const checkpoint = new InMemoryCheckpointProvider({
-  approve: ok({ approved: true }),
-});
+const checkpoint = new InMemoryCheckpointProvider();
+checkpoint.on(/approve/, { approved: true });
 ```
 
 ---
@@ -214,33 +217,36 @@ const checkpoint = new InMemoryCheckpointProvider({
 From `@f0rbit/runbook-server`. Creates real providers from a `ProviderConfig` object.
 
 ```typescript
-function resolveProviders(config: ProviderConfig): Providers
+function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
 Behavior:
 
 - Always creates a `BunShellProvider`
-- Creates an `OpenCodeExecutor` when `config.agent.type === "opencode"`
-- Creates a `createServerCheckpointProvider()` for checkpoint support
+- Creates a `ClaudeCodeExecutor` when `config.agent.type === "claude-code"`. Other `type` values are accepted, but no executor is created for them
+- Does not create a checkpoint provider; the server creates one for each run
 
 ```typescript
 import { resolveProviders } from "@f0rbit/runbook-server";
 
-const providers = resolveProviders({
-  agent: { type: "opencode", base_url: "http://localhost:3000" },
+const resolved = await resolveProviders({
+  agent: { type: "claude-code" },
 });
+if (resolved.ok) {
+  const providers = resolved.value;
+}
 ```
 
 ## verifyProviders()
 
-Checks that required providers are available for a workflow's step types. Call this before execution to get a clear error if a provider is missing.
+Runs the agent executor's `healthCheck()`, if it has one, retrying with backoff. It does not inspect your workflows.
 
 ```typescript
 import { verifyProviders } from "@f0rbit/runbook-server";
 
-const result = verifyProviders(workflow, providers);
+const result = await verifyProviders(providers);
 if (!result.ok) {
-  console.error(result.error); // "Missing AgentExecutor for agent step 'review'"
+  console.error(result.error.cause, result.error.attempts);
 }
 ```
 
@@ -251,7 +257,7 @@ if (!result.ok) {
 Pass providers when creating the engine:
 
 ```typescript
-import { createEngine } from "@f0rbit/runbook-server";
+import { BunShellProvider, createEngine } from "@f0rbit/runbook-server";
 
 const engine = createEngine({
   providers: {
@@ -270,24 +276,17 @@ The engine dispatches each step to the appropriate provider. If a step type has 
 ```typescript
 import { InMemoryShellProvider, InMemoryAgentExecutor, InMemoryCheckpointProvider } from "@f0rbit/runbook/test";
 import { createEngine } from "@f0rbit/runbook-server";
-import { ok } from "@f0rbit/corpus";
 
-const engine = createEngine({
-  providers: {
-    shell: new InMemoryShellProvider({
-      "bun test": ok({ stdout: "pass", stderr: "", exit_code: 0 }),
-    }),
-    agent: new InMemoryAgentExecutor({
-      responses: {
-        review: ok({ text: '{"approved":true}', metadata: {} }),
-      },
-    }),
-    checkpoint: new InMemoryCheckpointProvider({
-      approve: ok({ approved: true }),
-    }),
-  },
-});
+const shell = new InMemoryShellProvider();
+shell.on(/bun test/, { stdout: "pass" });
 
+const agent = new InMemoryAgentExecutor();
+agent.on(/Review/, { text: '{"approved":true}' });
+
+const checkpoint = new InMemoryCheckpointProvider();
+checkpoint.on(/approve/, { approved: true });
+
+const engine = createEngine({ providers: { shell, agent, checkpoint } });
 const result = await engine.run(workflow, input);
 ```
 

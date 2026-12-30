@@ -20,22 +20,26 @@ import { createEngine } from "@f0rbit/runbook-server";
 ### `createEngine`
 
 ```typescript
-function createEngine(opts: EngineOpts): Engine
+function createEngine(opts?: EngineOpts): Engine
 ```
 
-Creates the workflow execution engine. The engine dispatches step execution to providers — it never calls `Bun.spawn` or `fetch` directly.
+Creates the workflow execution engine. The engine dispatches shell, agent and checkpoint steps to providers.
 
 ```typescript
+import { BunShellProvider, ClaudeCodeExecutor, createEngine } from "@f0rbit/runbook-server";
+
+const agent = await ClaudeCodeExecutor.create();
+if (!agent.ok) process.exit(1);
+
 const engine = createEngine({
   providers: {
     shell: new BunShellProvider(),
-    agent: new OpenCodeExecutor({ model: "claude-sonnet" }),
-    checkpoint: createServerCheckpointProvider(registry),
+    agent: agent.value,
   },
   working_directory: "/path/to/project",
 });
 
-const handle = engine.run(workflow, input, opts);
+const result = await engine.run(workflow, input, opts);
 ```
 
 ### `Engine` (type)
@@ -44,13 +48,13 @@ Engine instance. Primary method:
 
 | Method | Signature |
 |--------|-----------|
-| `run` | `(workflow: Workflow, input: unknown, opts?: RunOpts) => EngineHandle` |
+| `run` | `<I, O>(workflow: Workflow<I, O>, input: I, opts?: RunOpts) => Promise<Result<RunResult<O>, WorkflowError>>` |
 
 ### `EngineOpts` (type)
 
 ```typescript
 type EngineOpts = {
-  providers: {
+  providers?: {
     shell?: ShellProvider;
     agent?: AgentExecutor;
     checkpoint?: CheckpointProvider;
@@ -63,7 +67,16 @@ The `working_directory` propagates to shell `opts.cwd` and agent `createSession`
 
 ### `RunOpts` (type)
 
-Options passed to `engine.run()` for controlling execution behavior (run ID, trace collector, abort signal).
+```typescript
+type RunOpts = {
+  run_id?: string;
+  signal?: AbortSignal;
+  on_trace?: (event: TraceEvent) => void;
+  checkpoint?: CheckpointProvider;
+  snapshot?: RunSnapshot;       // skip steps whose output is already known
+  working_directory?: string;   // per-run override
+};
+```
 
 ---
 
@@ -72,7 +85,7 @@ Options passed to `engine.run()` for controlling execution behavior (run ID, tra
 ```typescript
 import {
   BunShellProvider,
-  OpenCodeExecutor,
+  ClaudeCodeExecutor,
   createServerCheckpointProvider,
   resolveProviders,
   verifyProviders,
@@ -86,54 +99,69 @@ Real shell provider using `Bun.spawn`. Executes commands in a subprocess with co
 ```typescript
 const shell = new BunShellProvider();
 const result = await shell.exec("tsc --noEmit", { cwd: "/my/project" });
-// result: { stdout: string, stderr: string, exit_code: number }
+if (result.ok) {
+  const { stdout, stderr, exit_code } = result.value;
+}
 ```
 
-### `OpenCodeExecutor`
+### `ClaudeCodeExecutor`
 
-Agent executor implementation for the [OpenCode](https://opencode.ai) agent. Manages sessions, prompts, and tool calls.
+The bundled agent executor, built on `@anthropic-ai/claude-agent-sdk`. Manages sessions, prompts, and tool calls. Construct it with `ClaudeCodeExecutor.create()`.
 
 ```typescript
-const executor = new OpenCodeExecutor(opts);
+const created = await ClaudeCodeExecutor.create();
+if (!created.ok) process.exit(1);
+
+const executor = created.value;
 const session = await executor.createSession({ working_directory: "/project" });
-const response = await executor.prompt(session, "analyze this code", { mode: "analyze" });
+if (session.ok) {
+  const response = await executor.prompt(session.value.id, { text: "analyze this code" });
+}
 ```
 
-### `OpenCodeExecutorOpts` (type)
+### `ClaudeCodeExecutorOpts` (type)
 
 ```typescript
-type OpenCodeExecutorOpts = {
-  model?: string;
+type ClaudeCodeExecutorOpts = {
+  api_key?: string; // defaults to ANTHROPIC_API_KEY from the environment
 };
 ```
 
 ### `createServerCheckpointProvider`
 
-Creates a checkpoint provider that bridges the engine's pause/resume flow with the HTTP endpoint. When a checkpoint step executes, the engine pauses and the server exposes a `POST` endpoint for external resolution. The CLI prompts stdin and sends the response.
+Creates a checkpoint provider that bridges the engine's pause/resume flow with the HTTP endpoint. When a checkpoint step executes, the engine pauses and the pending checkpoint is registered so a `POST` request can resolve it. The server creates one per run.
 
 ```typescript
-const registry: PendingCheckpointRegistry = new Map();
-const checkpoint = createServerCheckpointProvider(registry);
+const pending = new Map<string, PendingCheckpoint>();
+const checkpoint = createServerCheckpointProvider({
+  register: (checkpoint_id, entry) => pending.set(checkpoint_id, entry),
+});
 ```
 
 ### `PendingCheckpointRegistry` (type)
 
-Registry that tracks pending checkpoints. Maps run/step IDs to their resolve/reject callbacks so the HTTP endpoint can complete them.
+```typescript
+type PendingCheckpointRegistry = {
+  register: (checkpoint_id: string, checkpoint: PendingCheckpoint) => void;
+};
+```
 
 ### `resolveProviders`
 
 ```typescript
-function resolveProviders(config: ProviderConfig): ResolvedProviders
+function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
-Creates real provider instances from a `ProviderConfig` object. Always creates a `BunShellProvider`. Creates an `OpenCodeExecutor` when `agent.type === "opencode"`.
+Creates real provider instances from a `ProviderConfig` object. Always creates a `BunShellProvider`. Creates a `ClaudeCodeExecutor` when `agent.type === "claude-code"`. `type` accepts any string, but no executor is created for other values, so agent steps fail.
 
 ```typescript
-const providers = resolveProviders({
-  agent: { type: "opencode" },
+const resolved = await resolveProviders({
+  agent: { type: "claude-code" },
 });
-// providers.shell  → BunShellProvider
-// providers.agent  → OpenCodeExecutor
+if (resolved.ok) {
+  // resolved.value.shell  → BunShellProvider
+  // resolved.value.agent  → ClaudeCodeExecutor
+}
 ```
 
 ### `verifyProviders`
@@ -141,23 +169,23 @@ const providers = resolveProviders({
 ```typescript
 function verifyProviders(
   providers: ResolvedProviders,
-  workflow: Workflow
-): Result<void, VerifyError>
+  opts?: { max_retries?: number; base_delay_ms?: number },
+): Promise<Result<void, VerifyError>>
 ```
 
-Checks that all required providers exist for a workflow's step types. Returns an error if a workflow contains `agent` steps but no `AgentExecutor` is configured, for example.
+Calls the agent executor's `healthCheck()`, if it has one, retrying with backoff. The `ClaudeCodeExecutor` health check always succeeds, so a bad API key only shows up on the first prompt.
 
 ### `ResolvedProviders` (type)
 
-Result of `resolveProviders`. Contains the instantiated provider objects.
+The `providers` field of `EngineOpts`, as returned by `resolveProviders`.
 
 ### `ResolveError` (type)
 
-Error returned when provider resolution fails (e.g., unknown agent type).
+`{ kind: "agent_init_failed"; cause: string }`
 
 ### `VerifyError` (type)
 
-Error returned when a workflow requires providers that aren't configured.
+`{ kind: "health_check_failed"; cause: string; attempts: number }`
 
 ---
 
@@ -177,13 +205,17 @@ Creates a [Hono](https://hono.dev) HTTP server with the following routes:
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `POST` | `/runs` | Submit a new workflow run |
+| `GET` | `/health` | Health check |
+| `GET` | `/workflows` | List registered workflows |
+| `POST` | `/workflows/:id/run` | Submit a run with body `{ input, working_directory? }`; returns `202` and `{ run_id }` |
+| `POST` | `/workflows/:id/resume/:run_id` | Resume from a checkpoint as a new run |
+| `GET` | `/runs` | List in-memory runs |
+| `GET` | `/runs/history` | List runs archived in the git store |
 | `GET` | `/runs/:id` | Get run status |
 | `GET` | `/runs/:id/trace` | Get run trace |
-| `GET` | `/runs/:id/events` | SSE stream of trace events |
-| `POST` | `/runs/:id/checkpoints/:step` | Resolve a pending checkpoint |
+| `GET` | `/runs/:id/events` | Events collected so far, in SSE format; the stream then closes |
+| `POST` | `/runs/:id/checkpoints/:checkpoint_id` | Resolve a pending checkpoint with body `{ value }` |
 | `POST` | `/runs/:id/cancel` | Cancel a running workflow |
-| `GET` | `/workflows` | List registered workflows |
 
 ### `ServerDeps` (type)
 
@@ -193,8 +225,8 @@ Dependencies injected into the server:
 type ServerDeps = {
   engine: Engine;
   state: RunStateStore;
-  workflows: Map<string, Workflow>;
-  checkpoint_registry: PendingCheckpointRegistry;
+  workflows: Map<string, Workflow<any, any>>;
+  git_store?: GitArtifactStore;
 };
 ```
 
@@ -222,23 +254,28 @@ import { createInMemoryStateStore } from "@f0rbit/runbook-server";
 function createInMemoryStateStore(): RunStateStore
 ```
 
-Creates an in-memory state store for tracking run states. This is the v0.1 implementation — no persistence across server restarts.
+Creates an in-memory state store for tracking run states. The store itself does not persist across server restarts.
 
 ```typescript
 const state = createInMemoryStateStore();
-await state.set(run_id, { status: "running", ... });
-const run = await state.get(run_id);
+state.create(run_id, "code-review", { code: "const x = 1;" });
+state.update(run_id, { status: "running" });
+const run = state.get(run_id);
 ```
 
 ### `RunStateStore` (type)
 
-Interface for run state persistence:
+Interface for run state. `get`, `update` and the controller lookups also accept a unique ID prefix.
 
 | Method | Signature |
 |--------|-----------|
-| `get` | `(run_id: string) => Promise<RunState \| undefined>` |
-| `set` | `(run_id: string, state: RunState) => Promise<void>` |
-| `list` | `() => Promise<RunState[]>` |
+| `create` | `(run_id: string, workflow_id: string, input: unknown) => void` |
+| `get` | `(run_id: string) => RunState \| undefined` |
+| `update` | `(run_id: string, patch: Partial<RunState>) => void` |
+| `list` | `() => RunState[]` |
+| `createController` | `(run_id: string) => AbortController` |
+| `getController` | `(run_id: string) => AbortController \| undefined` |
+| `removeController` | `(run_id: string) => void` |
 
 ---
 

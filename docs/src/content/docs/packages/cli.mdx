@@ -18,7 +18,7 @@ The CLI is a thin HTTP client — all workflow execution happens in the server p
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--url <url>` | Server URL | `http://localhost:4400` (env: `RUNBOOK_URL`) |
-| `--config <path>` | Config file path | Auto-discovered (see [Config Discovery](#config-discovery)) |
+| `--config <path>` | Listed in the help, but no command reads it yet | Auto-discovered (see [Config Discovery](#config-discovery)) |
 | `--help` | Show help | — |
 
 ---
@@ -31,7 +31,7 @@ Start the runbook server. Loads config, resolves providers, and starts the Hono 
 
 ```bash
 runbook serve
-runbook serve --config ./my-config.ts
+runbook serve --port 8080
 ```
 
 The server binds to the port specified in your config (default `4400`). It registers all workflows defined in the config and creates the engine with resolved providers.
@@ -62,7 +62,7 @@ The command prints the `run_id` and begins streaming trace events until the run 
 
 ### `status`
 
-Get the current status of a run. Supports live streaming via SSE.
+Get the current status of a run. Can follow a run live.
 
 ```bash
 runbook status <run-id>
@@ -71,7 +71,7 @@ runbook status <run-id> --live
 
 | Flag | Description |
 |------|-------------|
-| `--live` | Stream trace events via SSE until the run completes |
+| `--live` | Poll for new trace events until the run completes |
 
 Without `--live`, prints a snapshot of the current run state (status, step progress, timing).
 
@@ -85,7 +85,7 @@ Display the full typed event stream for a completed run.
 runbook trace <run-id>
 ```
 
-Prints all trace events with timestamps, step IDs, and event payloads. Trace events are typed (not string logs) — covering workflow lifecycle, step execution, agent interactions, and errors.
+Prints one line per trace event with its timestamp (tool calls and tool results are omitted). Trace events are typed (not string logs) — covering workflow lifecycle, step execution, agent interactions, and errors.
 
 ---
 
@@ -191,9 +191,8 @@ Sends a cancellation request to the server. The engine aborts the current step a
 
 The CLI discovers configuration in this priority order:
 
-1. `--config <path>` flag (explicit path)
-2. Walk up from `cwd` looking for `runbook.config.ts`
-3. `~/.config/runbook/runbook.config.ts` (global fallback)
+1. Walk up from `cwd` looking for `runbook.config.ts`, stopping at a `package.json` marked `private`
+2. `~/.config/runbook/runbook.config.ts` (global fallback)
 
 The global fallback enables user-wide workflow definitions separate from project-specific configs. Local configs always take precedence.
 
@@ -204,7 +203,7 @@ import { defineConfig } from "@f0rbit/runbook";
 export default defineConfig({
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   workflows: [myWorkflow, anotherWorkflow],
 });

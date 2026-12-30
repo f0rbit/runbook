@@ -3,7 +3,7 @@ title: "Use Cases"
 description: "Why Runbook exists, what problems it solves, and real-world workflow patterns for AI agent orchestration."
 ---
 
-# The Problem
+## The Problem
 
 Software teams increasingly use AI coding agents for real development work. But there is no standard way to:
 
@@ -19,7 +19,7 @@ Software teams increasingly use AI coding agents for real development work. But 
 
 ---
 
-# The Solution
+## The Solution
 
 Runbook is a typed workflow engine where AI agents are first-class step types alongside pure functions, shell commands, and human checkpoints.
 
@@ -36,9 +36,9 @@ Runbook is a typed workflow engine where AI agents are first-class step types al
 
 ---
 
-# Use Cases
+## Use Cases
 
-## 1. Automated Code Review Pipeline
+### 1. Automated Code Review Pipeline
 
 ```
 read PR diff → agent: analyze → agent: suggest fixes
@@ -85,7 +85,7 @@ const fix = agent({
 });
 ```
 
-## 2. Feature Implementation Workflow
+### 2. Feature Implementation Workflow
 
 ```
 parse spec → agent: plan (analyze mode) → checkpoint: approve
@@ -119,7 +119,7 @@ const approve = checkpoint({
 });
 ```
 
-## 3. CI/CD with Agent Steps
+### 3. CI/CD with Agent Steps
 
 ```
 shell: build → shell: test → agent: analyze failures
@@ -128,7 +128,7 @@ shell: build → shell: test → agent: analyze failures
 
 Shell steps handle standard CI tasks. When tests fail, an agent step analyzes the failure output and produces a structured diagnosis. The checkpoint gates deployment on human approval.
 
-## 4. Documentation Generation
+### 4. Documentation Generation
 
 ```
 agent: scan codebase → agent: generate docs → shell: format
@@ -137,7 +137,7 @@ agent: scan codebase → agent: generate docs → shell: format
 
 The scanning agent produces a structured codebase map. The generation agent uses that map to produce documentation. Shell steps handle formatting (Prettier, markdownlint). The checkpoint lets a human review before merge.
 
-## 5. Incident Response Runbook
+### 5. Incident Response Runbook
 
 ```
 shell: collect logs → agent: analyze root cause → agent: draft fix
@@ -148,7 +148,7 @@ Shell steps collect logs and metrics. Agent steps analyze root cause and draft a
 
 ---
 
-# Who Is This For
+## Who Is This For
 
 **Teams building AI-augmented dev tooling** — A typed pipeline runtime, not another prompt chain library. Define workflows in TypeScript with compile-time safety, test them deterministically, and audit every execution.
 

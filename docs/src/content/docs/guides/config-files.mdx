@@ -34,7 +34,7 @@ export default defineConfig({
   workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   artifacts: { git: true },
 });
@@ -70,15 +70,15 @@ Configure the real providers used at runtime:
 {
   providers?: {
     agent?: {
-      type: string;          // e.g. "opencode"
-      base_url?: string;     // agent executor URL
-      auto_approve?: boolean;
+      type: string;          // "claude-code"
+      base_url?: string;     // not used by the bundled executor
+      auto_approve?: boolean; // not used by the bundled executor
     };
   };
 }
 ```
 
-The `resolveProviders(config)` function in the server package creates real providers from this config. It always creates a `BunShellProvider` for shell steps and creates the appropriate agent executor based on `agent.type`.
+The `resolveProviders(config)` function in the server package creates real providers from this config. It always creates a `BunShellProvider` for shell steps and creates a `ClaudeCodeExecutor` when `agent.type` is `"claude-code"`. Other values are accepted, but no executor is created for them.
 
 ### artifacts
 
@@ -106,23 +106,19 @@ Optional string that propagates through the entire system:
 
 The CLI and server find your config file using this priority order (first match wins):
 
-1. **`--config <path>` flag** — Explicit path to a config file
-2. **`runbook.config.ts` in cwd** — Project-local config
-3. **Walk up parent directories** — Find the nearest `runbook.config.ts`
-4. **`~/.config/runbook/runbook.config.ts`** — Global fallback
+1. **`runbook.config.ts` in cwd** — Project-local config
+2. **Walk up parent directories** — Find the nearest `runbook.config.ts`, stopping at a `package.json` marked `private`
+3. **`~/.config/runbook/runbook.config.ts`** — Global fallback
 
 Local configs always take precedence over global. The global fallback enables user-wide workflow definitions separate from project configs.
 
 ```bash
-# Use explicit config
-runbook run my-workflow --config ./custom.config.ts
-
-# Uses runbook.config.ts from cwd or parent directories
-runbook run my-workflow
-
-# Falls back to ~/.config/runbook/runbook.config.ts if no local config found
-runbook run my-workflow
+# Uses runbook.config.ts from cwd or parent directories,
+# falling back to ~/.config/runbook/runbook.config.ts
+runbook serve
 ```
+
+The CLI help lists a `--config` flag, but no command reads it yet.
 
 ## Global Config
 
@@ -147,7 +143,7 @@ const question = defineWorkflow(z.object({ question: z.string() }))
 export default defineConfig({
   workflows: [question],
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
 });
 ```
@@ -222,7 +218,7 @@ export default defineConfig({
   workflows: [workflow],
   working_directory: "/path/to/project",
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
 });
 ```
@@ -233,5 +229,5 @@ export default defineConfig({
 
 - [Configuration](/runbook/concepts/configuration/) — conceptual overview of config format
 - [Providers](/runbook/concepts/providers/) — provider types configured via `providers` field
-- [`@f0rbit/runbook-cli`](/runbook/packages/cli/) — CLI config discovery and `--config` flag
+- [`@f0rbit/runbook-cli`](/runbook/packages/cli/) — CLI commands and config discovery
 - [Agent Steps Guide](/runbook/guides/agent-steps/) — `system_prompt_file` referenced from config

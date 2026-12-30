@@ -1,9 +1,7 @@
 ---
 title: "Traces"
-description: "Typed event streams for workflow execution — 14 event types covering workflows, steps, agents, and checkpoints."
+description: "Typed event streams for workflow execution — 15 event types covering workflows, steps, agents, and checkpoints."
 ---
-
-# Traces
 
 Every workflow execution produces a typed event stream. Traces are not string logs — they are structured `TraceEvent` objects that can be queried, diffed, stored, and replayed.
 
@@ -33,7 +31,7 @@ type Trace = {
 
 ## TraceEvent types
 
-The `TraceEvent` type is a discriminated union of 14 event types, grouped by scope.
+The `TraceEvent` type is a discriminated union of 15 event types, grouped by scope. `timestamp` is a `Date` in memory and an ISO 8601 string once serialised to JSON (the HTTP API and `trace.json`).
 
 ### Workflow events
 
@@ -49,7 +47,7 @@ Emitted when a workflow begins execution.
   workflow_id: string;
   run_id: string;
   input: unknown;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -60,22 +58,26 @@ Emitted when a workflow finishes successfully.
 ```typescript
 {
   type: "workflow_complete";
+  workflow_id: string;
+  run_id: string;
   output: unknown;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### workflow_error
 
-Emitted when a workflow fails.
+Emitted when a workflow's input fails validation or a step fails.
 
 ```typescript
 {
   type: "workflow_error";
-  error: unknown;
+  workflow_id: string;
+  run_id: string;
+  error: WorkflowError;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -92,7 +94,7 @@ Emitted when a step begins execution.
   type: "step_start";
   step_id: string;
   input: unknown;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -106,40 +108,40 @@ Emitted when a step finishes successfully.
   step_id: string;
   output: unknown;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### step_error
 
-Emitted when a step fails.
+Emitted when a step fails. If the mapper or input validation fails, there is no preceding `step_start`.
 
 ```typescript
 {
   type: "step_error";
   step_id: string;
-  error: unknown;
+  error: StepError;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### step_skipped
 
-Emitted when a step is skipped.
+Emitted when a resumed run reuses a step's output from its snapshot.
 
 ```typescript
 {
   type: "step_skipped";
   step_id: string;
   reason: string;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 ### Agent events
 
-Events that capture AI agent interactions within agent steps.
+Events that capture AI agent interactions within agent steps. The tool and text events are only emitted by executors that implement `subscribe`.
 
 #### agent_session_created
 
@@ -149,8 +151,8 @@ Emitted when an agent session is created.
 {
   type: "agent_session_created";
   step_id: string;
-  session_id: string;
-  timestamp: number;
+  session: AgentSession; // { id: string; created_at: Date }
+  timestamp: Date;
 }
 ```
 
@@ -163,8 +165,8 @@ Emitted when a prompt is sent to an agent.
   type: "agent_prompt_sent";
   step_id: string;
   session_id: string;
-  prompt: string;
-  timestamp: number;
+  text: string;
+  timestamp: Date;
 }
 ```
 
@@ -177,9 +179,8 @@ Emitted when an agent invokes a tool.
   type: "agent_tool_call";
   step_id: string;
   session_id: string;
-  tool: string;
-  args: unknown;
-  timestamp: number;
+  call: AgentToolCall; // { tool: string; args: Record<string, unknown>; result?: string }
+  timestamp: Date;
 }
 ```
 
@@ -193,8 +194,22 @@ Emitted when a tool returns a result to the agent.
   step_id: string;
   session_id: string;
   tool: string;
-  result: unknown;
-  timestamp: number;
+  result: string;
+  timestamp: Date;
+}
+```
+
+#### agent_text
+
+Emitted for each block of text the agent streams.
+
+```typescript
+{
+  type: "agent_text";
+  step_id: string;
+  session_id: string;
+  text: string;
+  timestamp: Date;
 }
 ```
 
@@ -206,9 +221,8 @@ Emitted when an agent completes its response.
 {
   type: "agent_response";
   step_id: string;
-  session_id: string;
-  response: unknown;
-  timestamp: number;
+  response: AgentResponse; // { session_id, text, metadata }
+  timestamp: Date;
 }
 ```
 
@@ -224,23 +238,21 @@ Emitted when a checkpoint step pauses the workflow and waits for human input.
 {
   type: "checkpoint_waiting";
   step_id: string;
-  checkpoint_id: string;
   prompt: string;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### checkpoint_resolved
 
-Emitted when a human provides input and the checkpoint resumes.
+Part of the union, but the engine does not currently emit it. A resolved checkpoint shows up as the step's `step_complete`.
 
 ```typescript
 {
   type: "checkpoint_resolved";
   step_id: string;
-  checkpoint_id: string;
-  input: unknown;
-  timestamp: number;
+  value: unknown;
+  timestamp: Date;
 }
 ```
 
@@ -280,7 +292,7 @@ type TraceEmitter = {
 };
 ```
 
-Use this to emit custom events from within `fn()` steps:
+Use this to emit additional events from within `fn()` steps. They must be one of the `TraceEvent` variants:
 
 ```typescript
 const my_step = fn({
@@ -292,7 +304,7 @@ const my_step = fn({
       type: "step_start",
       step_id: "sub-operation",
       input: { detail: "starting sub-operation" },
-      timestamp: Date.now(),
+      timestamp: new Date(),
     });
 
     // ... do work ...
@@ -308,7 +320,7 @@ const my_step = fn({
 
 ### CLI
 
-Use `runbook trace <run-id>` to display a trace from the terminal:
+Use `runbook trace <run-id>` to fetch a run's trace from the server and print one line per event (tool calls and tool results are omitted):
 
 ```bash
 runbook trace abc-123
@@ -316,7 +328,7 @@ runbook trace abc-123
 
 ### Storage
 
-Traces are stored as `trace.json` in the git artifact store under `refs/runbook/runs/<run-id>`. This keeps traces invisible to `git log` but accessible via the CLI and programmatic APIs.
+With `artifacts.git` enabled, the server stores traces as `trace.json` in the git artifact store under `refs/runbook/runs/<run-id>`. This keeps traces invisible to `git log` but accessible via the CLI and programmatic APIs.
 
 ### Programmatic access
 
