@@ -3,8 +3,6 @@ title: "Configuration"
 description: "Config file format, discovery priority, defineConfig(), server options, provider setup, and working directory propagation."
 ---
 
-# Configuration
-
 Runbook uses a TypeScript config file for workflow definitions, server options, and provider setup. The config is type-safe with full autocomplete support.
 
 ## defineConfig()
@@ -50,15 +48,15 @@ Array of workflow definitions. Each workflow is created with `defineWorkflow()` 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `agent` | `AgentProviderConfig` | Agent executor configuration |
+| `agent` | `AgentExecutorConfig` | Agent executor configuration |
 
-**AgentProviderConfig:**
+**AgentExecutorConfig:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `type` | `string` | Provider type (e.g. `"opencode"`) |
-| `base_url` | `string` | Provider base URL |
-| `auto_approve` | `boolean` | Auto-approve agent actions |
+| `type` | `string` | `"claude-code"`. Any string is accepted, but no executor is created for other values |
+| `base_url` | `string` | Not used by the bundled executor |
+| `auto_approve` | `boolean` | Not used by the bundled executor |
 
 ### artifacts
 
@@ -100,7 +98,7 @@ export default defineConfig({
   workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   artifacts: { git: true },
   working_directory: process.cwd(),
@@ -115,10 +113,9 @@ The CLI searches for a config file in the following order:
 
 ### Priority
 
-1. **`--config <path>` flag** — explicit path, used as-is
-2. **`runbook.config.ts` in current working directory** — project-local config
-3. **Walk up parent directories** — search for `runbook.config.ts` in each ancestor directory
-4. **`~/.config/runbook/runbook.config.ts`** — global fallback
+1. **`runbook.config.ts` in current working directory** — project-local config
+2. **Walk up parent directories** — search for `runbook.config.ts` in each ancestor directory, stopping at a `package.json` marked `private`
+3. **`~/.config/runbook/runbook.config.ts`** — global fallback
 
 The first config file found is used. Local configs always take precedence over global.
 
@@ -149,11 +146,7 @@ The global fallback at `~/.config/runbook/runbook.config.ts` enables user-wide w
 
 ### Explicit config
 
-Override discovery with the `--config` flag:
-
-```bash
-runbook run my-workflow --config ./custom/runbook.config.ts
-```
+The CLI help lists a `--config` flag, but no command reads it yet. To use a particular config, start `runbook serve` from its directory.
 
 ---
 
@@ -173,7 +166,7 @@ Each level can override the parent:
 
 - Config sets the default
 - Engine options can override the config
-- Individual step execution can override the engine
+- A single run can override the engine by sending `working_directory` (the CLI always sends the directory you run it from)
 
 ### Relative system prompt paths
 

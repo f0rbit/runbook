@@ -22,7 +22,7 @@ bun add @f0rbit/runbook
 
 ## Schemas
 
-All schemas are [Zod](https://zod.dev) objects and serve as the source of truth for their corresponding TypeScript types.
+All schemas are [Zod](https://zod.dev) objects. The exported TypeScript types are written by hand and can differ from them.
 
 ```typescript
 import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
@@ -34,11 +34,11 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 | `AgentStepOptsSchema` | Agent step options — `model`, `agent_type`, `timeout_ms`, `system_prompt`, `system_prompt_file`, `permissions` |
 | `ArtifactsConfigSchema` | Artifacts config (`{ git?: boolean }`) |
 | `defineConfig` | Type-safe config helper (identity pass-through for editor autocomplete) |
-| `ProviderConfigSchema` | Provider configuration (shell, agent, checkpoint settings) |
+| `ProviderConfigSchema` | Provider configuration (`{ agent?: ... }`) |
 | `RunbookConfigSchema` | Full runbook config — `server`, `providers`, `artifacts`, `working_directory` |
 | `RunStateSchema` | Run state — `run_id`, `workflow_id`, `status`, `input`, `output`, `error`, timestamps |
 | `ServerConfigSchema` | Server config (`{ port?: number }`) |
-| `TraceEventSchema` | Discriminated union of 14 trace event types |
+| `TraceEventSchema` | Discriminated union of 14 trace event types. Behind the `TraceEvent` type: no `agent_text`, and some fields differ |
 | `TraceSchema` | Complete trace — `run_id`, `workflow_id`, `events`, `status`, `duration_ms` |
 | `WorkflowInfoSchema` | Workflow info — `id`, `input_schema`, `output_schema`, `step_count` |
 
@@ -48,13 +48,16 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 import { defineConfig } from "@f0rbit/runbook";
 
 export default defineConfig({
+  workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   working_directory: process.cwd(),
 });
 ```
+
+`agent.type` accepts any string, but an executor is only created for `"claude-code"`.
 
 ---
 
@@ -76,7 +79,7 @@ fn<I, O>(opts: {
   input: z.ZodType<I>;
   output: z.ZodType<O>;
   description?: string;
-  run: (input: I, ctx: StepContext) => Promise<O> | O;
+  run: (input: I, ctx: StepContext) => Promise<Result<O, StepError>>;
 }) => Step<I, O>
 ```
 
@@ -93,7 +96,7 @@ shell<I, O>(opts: {
   output: z.ZodType<O>;
   description?: string;
   command: (input: I) => string;
-  parse: (result: ShellResult, input: I) => O;
+  parse: (stdout: string, code: number) => Result<O, StepError>;
 }) => Step<I, O>
 ```
 
@@ -153,11 +156,11 @@ Returns a `WorkflowBuilder` with a fluent API:
 const workflow = defineWorkflow(z.object({ task: z.string() }))
   .pipe(analyzeStep, (input) => ({ prompt: input.task }))
   .pipe(buildStep, (input, prev) => ({ plan: prev.plan }))
-  .parallel([
-    { step: testStep, mapper: (input, prev) => prev },
-    { step: lintStep, mapper: (input, prev) => prev },
-  ])
-  .build({ id: "my-workflow" });
+  .parallel(
+    [testStep, (input, prev) => prev],
+    [lintStep, (input, prev) => prev],
+  )
+  .done("my-workflow", z.tuple([testStep.output, lintStep.output]));
 ```
 
 Key builder methods:
@@ -165,9 +168,10 @@ Key builder methods:
 | Method | Description |
 |--------|-------------|
 | `.pipe(step, mapper)` | Append a step. Mapper receives `(workflow_input, previous_step_output)` — both fully typed. |
-| `.parallel(defs)` | Fan out to multiple steps. Returns a tuple type of all parallel step outputs. |
-| `.build({ id })` | Finalize into a `Workflow` object. |
-| `.asStep()` | Wrap the workflow as a `Step` for composition into other workflows. |
+| `.parallel(...defs)` | Fan out to multiple `[step, mapper]` tuples. Returns a tuple type of all parallel step outputs. |
+| `.done(id, output)` | Finalize into a `Workflow` object. |
+
+The finished `Workflow` has `.asStep()`, which wraps it as a `Step` for composition into other workflows.
 
 ---
 
@@ -185,9 +189,9 @@ Class implementing the `TraceEmitter` interface. Collects typed trace events dur
 |--------|-----------|
 | `emit` | `(event: TraceEvent) => void` |
 | `onEvent` | `(listener: (event: TraceEvent) => void) => void` |
-| `toTrace` | `(run_id: string, workflow_id: string, status: string, duration_ms: number) => Trace` |
+| `toTrace` | `(run_id: string, workflow_id: string, status: "success" \| "failure", duration_ms: number) => Trace` |
 
-Traces are typed event streams, not string logs. The `TraceEventSchema` is a discriminated union of 14 event types covering workflow lifecycle, step execution, agent interactions, and errors.
+Traces are typed event streams, not string logs. The `TraceEvent` type is a discriminated union of 15 event types covering workflow lifecycle, step execution, agent interactions, and checkpoints. See [Traces](/runbook/concepts/traces/).
 
 ---
 
@@ -217,7 +221,7 @@ The `errors` object provides constructors for all error types used in `Result<T,
 
 ## Type Exports
 
-All types are inferred from Zod schemas or defined alongside their modules. 42 type exports total.
+41 type exports total.
 
 ### Error Types
 
@@ -258,10 +262,10 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 
 | Type | Description |
 |------|-------------|
-| `AgentExecutorConfig` | Agent executor config (inferred from `AgentExecutorConfigSchema`) |
-| `ProviderConfig` | Provider config (inferred from `ProviderConfigSchema`) |
-| `RunbookConfig` | Full config (inferred from `RunbookConfigSchema`) |
-| `ServerConfig` | Server config (inferred from `ServerConfigSchema`) |
+| `AgentExecutorConfig` | Agent executor config |
+| `ProviderConfig` | Provider config |
+| `RunbookConfig` | Full config, including `workflows` |
+| `ServerConfig` | Server config |
 
 ### Workflow Types
 
@@ -269,7 +273,7 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 |------|-------------|
 | `MapperFn` | `(workflow_input, previous_output) => step_input` |
 | `ParallelOutputTuple` | Tuple type of parallel step outputs |
-| `ParallelStepDef` | Definition for a parallel step (`{ step, mapper }`) |
+| `ParallelStepDef` | Definition for a parallel step (`[step, mapper]`) |
 | `Workflow` | Finalized workflow object |
 | `WorkflowBuilder` | Fluent builder for constructing workflows |
 
@@ -279,25 +283,26 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 |------|-------------|
 | `Step` | Step object with typed input/output |
 | `StepContext` | Context passed to step `run` function (includes `engine` for sub-workflows) |
-| `StepKind` | `"fn" \| "shell" \| "agent" \| "checkpoint"` |
+| `StepKind` | Discriminated union on `kind` (`"fn"`, `"shell"`, `"agent"`, `"checkpoint"`) with each kind's functions |
 | `StepNode` | Internal workflow graph node |
 
 ### Engine & State Types
 
 | Type | Description |
 |------|-------------|
-| `EngineHandle` | Handle returned from engine.run() for tracking execution |
+| `EngineHandle` | The `run` interface exposed as `ctx.engine` |
 | `RunResult` | Final result of a workflow run |
-| `RunState` | Run state (inferred from `RunStateSchema`) |
+| `RunSnapshot` | Completed step outputs, used to resume a run |
+| `RunState` | State of a run |
 | `PendingCheckpoint` | Checkpoint awaiting external input |
 
 ### Trace Types
 
 | Type | Description |
 |------|-------------|
-| `Trace` | Complete trace (inferred from `TraceSchema`) |
+| `Trace` | Complete trace of a run |
 | `TraceEmitter` | Interface for emitting trace events |
-| `TraceEvent` | Union of 14 trace event types (inferred from `TraceEventSchema`) |
+| `TraceEvent` | Union of 15 trace event types |
 
 ---
 
@@ -330,13 +335,12 @@ Drop-in agent executor for tests. Script responses by prompt pattern.
 ```typescript
 const agent = new InMemoryAgentExecutor();
 agent.on("analyze this code", {
-  output: { summary: "looks good" },
-  session_id: "test-1",
+  text: '{"summary": "looks good"}',
 });
 
 // After execution:
-agent.created_sessions; // Array of CreateSessionOpts
-agent.prompted;         // Array of { session_id, prompt, opts }
+agent.created_sessions; // Array of { id, opts }
+agent.prompted;         // Array of { session_id, opts }
 ```
 
 ### `InMemoryCheckpointProvider`
@@ -348,7 +352,7 @@ const checkpoints = new InMemoryCheckpointProvider();
 checkpoints.on("approve this plan", { approved: true });
 
 // After execution:
-checkpoints.prompted; // Array of { prompt, step_id }
+checkpoints.prompted; // Array of { message }
 ```
 
 ---

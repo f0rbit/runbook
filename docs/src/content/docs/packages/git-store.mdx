@@ -22,10 +22,10 @@ const store = createGitArtifactStore();
 ```
 
 ```typescript
-function createGitArtifactStore(): GitArtifactStore
+function createGitArtifactStore(default_cwd?: string): GitArtifactStore
 ```
 
-Returns a `GitArtifactStore` instance. All methods accept an optional `cwd` parameter for targeting a specific git repository.
+Returns a `GitArtifactStore` instance targeting `default_cwd`. `store`, `list`, `push` and `pull` also accept a `cwd` option that overrides it.
 
 ---
 
@@ -57,7 +57,7 @@ const result = await store.store({
   output: { passed: true },
   trace: collectedTrace,
   duration_ms: 4200,
-  steps: [{ step_id: "tsc", input: {}, output: { exit_code: 0 } }],
+  steps: new Map([["tsc", { step_id: "tsc", input: {}, output: { exit_code: 0 } }]]),
 }, { commit_sha: "a1b2c3d", cwd: "/my/repo" });
 ```
 
@@ -126,14 +126,7 @@ type StorableRun = {
   output: unknown;
   trace: Trace;
   duration_ms: number;
-  steps?: Array<{
-    step_id: string;
-    input: unknown;
-    output: unknown;
-    prompt?: string;
-    response?: string;
-    iterations?: number;
-  }>;
+  steps?: Map<string, StepArtifacts>;
 };
 ```
 
@@ -156,8 +149,8 @@ Summary returned by `list()`.
 type StoredRunInfo = {
   run_id: string;
   workflow_id: string;
-  status: string;
-  started_at: string;
+  status: "success" | "failure";
+  started_at: Date;
   duration_ms: number;
   commit_sha?: string;
 };
@@ -173,8 +166,8 @@ type StepArtifacts = {
   input: unknown;
   output: unknown;
   prompt?: string;
-  response?: string;
-  iterations?: number;
+  response?: AgentResponse;
+  iterations?: AgentResponse[];
 };
 ```
 
@@ -229,10 +222,10 @@ Discriminated union of error types:
 
 ```typescript
 type GitStoreError =
-  | { kind: "git_not_found"; message: string }
-  | { kind: "ref_not_found"; run_id: string; message: string }
+  | { kind: "git_not_found"; cwd: string }
+  | { kind: "ref_not_found"; run_id: string }
   | { kind: "git_command_failed"; command: string; stderr: string; exit_code: number }
-  | { kind: "parse_error"; file: string; message: string };
+  | { kind: "parse_error"; path: string; cause: string };
 ```
 
 | Kind | When |
@@ -256,9 +249,12 @@ refs/runbook/runs/<run-id>
     └── <step-id>/
         ├── input.json   # step input
         ├── output.json  # step output
-        ├── prompt.txt   # agent/checkpoint prompt (if applicable)
-        └── response.txt # agent response (if applicable)
+        ├── prompt.txt      # if passed in StorableRun.steps
+        ├── response.json   # if passed in StorableRun.steps
+        └── iterations.json # if passed in StorableRun.steps
 ```
+
+The server does not pass `steps`, so its runs hold only `input.json` and `output.json` per step.
 
 These refs are invisible to `git log` — they live outside the normal commit graph. The store uses low-level git commands to create blob objects, assemble trees, and update refs without creating commits in the main history.
 

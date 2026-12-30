@@ -222,17 +222,25 @@ agent_exec.on(/Analyze/, { text: '{"issues": []}' });
 Use Hono's `app.request()` to test server routes without starting a real HTTP server:
 
 ```typescript
-import { createApp } from "@f0rbit/runbook-server";
+import {
+  createEngine,
+  createInMemoryStateStore,
+  createServer,
+} from "@f0rbit/runbook-server";
 
 test("POST /workflows/:id/run", async () => {
-  const app = createApp({ workflows: [workflow], providers });
+  const app = createServer({
+    engine: createEngine({ providers }),
+    state: createInMemoryStateStore(),
+    workflows: new Map([[workflow.id, workflow]]),
+  });
   const res = await app.request("/workflows/code-review/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code: "const x = 1;" }),
+    body: JSON.stringify({ input: { code: "const x = 1;" } }),
   });
 
-  expect(res.status).toBe(200);
+  expect(res.status).toBe(202);
 });
 ```
 

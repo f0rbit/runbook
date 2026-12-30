@@ -3,8 +3,6 @@ title: "Workflows"
 description: "Compose steps into typed pipelines with pipe(), parallel fan-out/fan-in, sub-workflows via asStep(), and full compile-time type safety."
 ---
 
-# Workflows
-
 Workflows are typed pipelines that chain steps together. Data flows through the pipeline with full type safety — mis-wired connections fail at compile time, not runtime.
 
 ## defineWorkflow()
@@ -182,7 +180,7 @@ This ensures:
 Workflows are executed by the engine:
 
 ```typescript
-import { createEngine } from "@f0rbit/runbook-server";
+import { BunShellProvider, createEngine } from "@f0rbit/runbook-server";
 
 const engine = createEngine({
   providers: { shell: new BunShellProvider() },

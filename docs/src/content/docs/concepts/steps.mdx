@@ -3,8 +3,6 @@ title: "Steps"
 description: "Reference for all four step types — fn(), shell(), agent(), and checkpoint() — with full API, parameters, and examples."
 ---
 
-# Steps
-
 Steps are the building blocks of workflows. Each step has a Zod input schema, a Zod output schema, and a typed execution function. The engine validates data at every boundary — if a schema doesn't match, you get a typed error, not a runtime crash.
 
 There are four step types, each designed for a different kind of work:
@@ -72,6 +70,9 @@ const transform = fn({
 Use `ctx.engine` to run sub-workflows with inherited providers:
 
 ```typescript
+import { errors, fn } from "@f0rbit/runbook";
+import { err, ok } from "@f0rbit/corpus";
+
 const orchestrator = fn({
   id: "orchestrator",
   input: z.object({ files: z.array(z.string()) }),
@@ -80,7 +81,7 @@ const orchestrator = fn({
     const results = [];
     for (const file of input.files) {
       const result = await ctx.engine.run(process_workflow, { file });
-      if (!result.ok) return result;
+      if (!result.ok) return err(errors.execution(ctx.step_id, result.error.kind));
       results.push(result.value.output);
     }
     return ok({ results });
@@ -151,10 +152,10 @@ Dispatch work to an AI coding agent. The agent receives a prompt, executes with 
 |-------|------|-------------|
 | `model` | `{ provider_id: string; model_id: string }` | Model selection |
 | `agent_type` | `string` | Freeform string — not limited to preset values |
-| `timeout_ms` | `number` | Execution timeout |
+| `timeout_ms` | `number` | Timeout. `ClaudeCodeExecutor` treats it as an idle timeout (default 180000) |
 | `system_prompt` | `string` | Inline system prompt |
 | `system_prompt_file` | `string` | Path to markdown file loaded at execution time |
-| `permissions` | `AgentPermission[]` | Agent permissions |
+| `permissions` | `AgentPermission[]` | Agent permissions (see the [guide](/runbook/guides/agent-steps/#permissions)) |
 
 ### Output modes
 
@@ -230,8 +231,8 @@ Pause the workflow and wait for human input. The engine suspends execution, the 
 
 1. Engine reaches the checkpoint step and pauses execution
 2. Server exposes a POST endpoint for the checkpoint
-3. CLI displays the prompt and waits for user input via stdin
-4. User input is validated against the output schema
+3. CLI displays the prompt and asks for y/n, then sends `{ approved, notes? }`. For any other output shape, `POST` the value to the endpoint yourself
+4. The value is validated against the output schema
 5. On valid input, execution resumes with the checkpoint output as the step result
 
 ### Example

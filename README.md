@@ -251,7 +251,7 @@ GET  /runs                                      List in-memory runs (latest firs
 GET  /runs/history                              List runs archived to git-store
 GET  /runs/:id                                  Run state + status
 GET  /runs/:id/trace                            Full typed event stream
-GET  /runs/:id/events                           SSE stream of new events
+GET  /runs/:id/events                           Events so far in SSE format, then closes
 POST /runs/:id/cancel                           Abort the run (shell + agent + parallel branches)
 POST /runs/:id/checkpoints/:checkpoint_id       Resolve a paused checkpoint
 ```
@@ -275,7 +275,7 @@ Workflow traces are stored as git objects under `refs/runbook/runs/<run-id>`. Th
 Each run stores:
 - `metadata.json` -- workflow ID, input, output, timing, optional commit SHA
 - `trace.json` -- full typed event stream
-- `steps/<step-id>/` -- per-step input, output, prompt, and response artifacts
+- `steps/<step-id>/` -- per-step input and output (agent prompts and responses are in the trace)
 
 ```bash
 # List stored runs
@@ -325,7 +325,7 @@ export default defineConfig({
 });
 ```
 
-Config discovery: `--config` flag > `runbook.config.ts` in cwd > walk up parent dirs.
+Config discovery: `runbook.config.ts` in cwd > walk up parent dirs > `~/.config/runbook/runbook.config.ts`. The `--config` flag in the help is not read yet.
 
 ## Architecture
 

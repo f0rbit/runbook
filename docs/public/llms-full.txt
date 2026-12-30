@@ -259,7 +259,7 @@ GET  /runs                                      List in-memory runs (latest firs
 GET  /runs/history                              List runs archived to git-store
 GET  /runs/:id                                  Run state + status
 GET  /runs/:id/trace                            Full typed event stream
-GET  /runs/:id/events                           SSE stream of new events
+GET  /runs/:id/events                           Events so far in SSE format, then closes
 POST /runs/:id/cancel                           Abort the run (shell + agent + parallel branches)
 POST /runs/:id/checkpoints/:checkpoint_id       Resolve a paused checkpoint
 ```
@@ -283,7 +283,7 @@ Workflow traces are stored as git objects under `refs/runbook/runs/<run-id>`. Th
 Each run stores:
 - `metadata.json` -- workflow ID, input, output, timing, optional commit SHA
 - `trace.json` -- full typed event stream
-- `steps/<step-id>/` -- per-step input, output, prompt, and response artifacts
+- `steps/<step-id>/` -- per-step input and output (agent prompts and responses are in the trace)
 
 ```bash
 # List stored runs
@@ -333,7 +333,7 @@ export default defineConfig({
 });
 ```
 
-Config discovery: `--config` flag > `runbook.config.ts` in cwd > walk up parent dirs.
+Config discovery: `runbook.config.ts` in cwd > walk up parent dirs > `~/.config/runbook/runbook.config.ts`. The `--config` flag in the help is not read yet.
 
 ## Architecture
 
@@ -804,8 +804,6 @@ import ScrollProgress from '../../components/landing/ScrollProgress.astro';
 
 ## Installation (getting-started/installation.mdx)
 
-# Installation
-
 ## Prerequisites
 
 Runbook requires the [Bun](https://bun.sh) runtime. Node.js is not supported in v0.1.
@@ -894,8 +892,6 @@ Now that you have runbook installed, build your first workflow in the [Quick Sta
 ---
 
 ## Quick Start (getting-started/quick-start.mdx)
-
-# Quick Start
 
 This guide walks you through building a code review workflow that sends code to an AI agent and returns typed, validated results.
 
@@ -996,8 +992,6 @@ if (result.ok) {
 
 ## Configuration (concepts/configuration.mdx)
 
-# Configuration
-
 Runbook uses a TypeScript config file for workflow definitions, server options, and provider setup. The config is type-safe with full autocomplete support.
 
 ## defineConfig()
@@ -1043,15 +1037,15 @@ Array of workflow definitions. Each workflow is created with `defineWorkflow()` 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `agent` | `AgentProviderConfig` | Agent executor configuration |
+| `agent` | `AgentExecutorConfig` | Agent executor configuration |
 
-**AgentProviderConfig:**
+**AgentExecutorConfig:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `type` | `string` | Provider type (e.g. `"opencode"`) |
-| `base_url` | `string` | Provider base URL |
-| `auto_approve` | `boolean` | Auto-approve agent actions |
+| `type` | `string` | `"claude-code"`. Any string is accepted, but no executor is created for other values |
+| `base_url` | `string` | Not used by the bundled executor |
+| `auto_approve` | `boolean` | Not used by the bundled executor |
 
 ### artifacts
 
@@ -1093,7 +1087,7 @@ export default defineConfig({
   workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   artifacts: { git: true },
   working_directory: process.cwd(),
@@ -1108,10 +1102,9 @@ The CLI searches for a config file in the following order:
 
 ### Priority
 
-1. **`--config <path>` flag** — explicit path, used as-is
-2. **`runbook.config.ts` in current working directory** — project-local config
-3. **Walk up parent directories** — search for `runbook.config.ts` in each ancestor directory
-4. **`~/.config/runbook/runbook.config.ts`** — global fallback
+1. **`runbook.config.ts` in current working directory** — project-local config
+2. **Walk up parent directories** — search for `runbook.config.ts` in each ancestor directory, stopping at a `package.json` marked `private`
+3. **`~/.config/runbook/runbook.config.ts`** — global fallback
 
 The first config file found is used. Local configs always take precedence over global.
 
@@ -1142,11 +1135,7 @@ The global fallback at `~/.config/runbook/runbook.config.ts` enables user-wide w
 
 ### Explicit config
 
-Override discovery with the `--config` flag:
-
-```bash
-runbook run my-workflow --config ./custom/runbook.config.ts
-```
+The CLI help lists a `--config` flag, but no command reads it yet. To use a particular config, start `runbook serve` from its directory.
 
 ---
 
@@ -1166,7 +1155,7 @@ Each level can override the parent:
 
 - Config sets the default
 - Engine options can override the config
-- Individual step execution can override the engine
+- A single run can override the engine by sending `working_directory` (the CLI always sends the directory you run it from)
 
 ### Relative system prompt paths
 
@@ -1199,8 +1188,6 @@ Absolute paths are used as-is.
 
 ## Providers (concepts/providers.mdx)
 
-# Providers
-
 All external I/O in runbook is behind provider interfaces. The engine dispatches to providers — it never calls `Bun.spawn`, LLM APIs, or stdin directly. This makes every workflow fully testable with in-memory fakes.
 
 ## Overview
@@ -1208,7 +1195,7 @@ All external I/O in runbook is behind provider interfaces. The engine dispatches
 | Provider | Step type | Production | Testing |
 |----------|-----------|------------|---------|
 | `ShellProvider` | `shell()` | `BunShellProvider` | `InMemoryShellProvider` |
-| `AgentExecutor` | `agent()` | `OpenCodeExecutor` | `InMemoryAgentExecutor` |
+| `AgentExecutor` | `agent()` | `ClaudeCodeExecutor` | `InMemoryAgentExecutor` |
 | `CheckpointProvider` | `checkpoint()` | `createServerCheckpointProvider()` | `InMemoryCheckpointProvider` |
 
 Production implementations live in `@f0rbit/runbook-server`. In-memory fakes live in `@f0rbit/runbook/test`.
@@ -1252,7 +1239,7 @@ type ShellError = {
 
 ### BunShellProvider
 
-Production implementation from `@f0rbit/runbook-server`. Spawns real processes via Bun's shell API.
+Production implementation from `@f0rbit/runbook-server`. Spawns real processes with `Bun.spawn` and `sh -c`.
 
 ```typescript
 import { BunShellProvider } from "@f0rbit/runbook-server";
@@ -1267,12 +1254,10 @@ Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured respo
 
 ```typescript
 import { InMemoryShellProvider } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const shell = new InMemoryShellProvider({
-  "eslint src/": ok({ stdout: "", stderr: "", exit_code: 0 }),
-  "bun test": ok({ stdout: "3 tests passed", stderr: "", exit_code: 0 }),
-});
+const shell = new InMemoryShellProvider();
+shell.on("eslint src/", { stdout: "" });
+shell.on(/bun test/, { stdout: "3 tests passed", exit_code: 0 });
 ```
 
 ---
@@ -1297,64 +1282,70 @@ type AgentExecutor = {
 
 ```typescript
 type CreateSessionOpts = {
+  title?: string;
   system_prompt?: string;
   working_directory?: string;
-  model?: { provider_id: string; model_id: string };
-  agent_type?: string;
   permissions?: AgentPermission[];
 };
 
 type AgentSession = {
-  session_id: string;
+  id: string;
+  created_at: Date;
 };
 
 type PromptOpts = {
-  prompt: string;
-  output_schema?: z.ZodType;
+  text: string;
+  system_prompt?: string;
+  model?: { provider_id: string; model_id: string };
+  agent_type?: string;
+  timeout_ms?: number;
+  signal?: AbortSignal;
+  working_directory?: string;
 };
 
 type AgentResponse = {
+  session_id: string;
   text: string;
-  metadata?: Record<string, unknown>;
+  metadata: {
+    files_changed?: string[];
+    tool_calls?: AgentToolCall[];
+    tokens_used?: { input: number; output: number };
+    duration_ms: number;
+  };
 };
 
 type AgentError =
-  | { kind: "agent_session_error"; cause: string }
-  | { kind: "agent_prompt_error"; session_id: string; cause: string }
-  | { kind: "agent_timeout"; session_id: string; timeout_ms: number };
+  | { kind: "connection_failed"; cause: string }
+  | { kind: "session_failed"; cause: string }
+  | { kind: "prompt_failed"; session_id: string; cause: string }
+  | { kind: "timeout"; session_id: string; timeout_ms: number };
 ```
 
-### OpenCodeExecutor
+### ClaudeCodeExecutor
 
-Production implementation from `@f0rbit/runbook-server`. Dispatches to OpenCode AI agent sessions.
+Production implementation from `@f0rbit/runbook-server`, built on `@anthropic-ai/claude-agent-sdk`. It reads `ANTHROPIC_API_KEY` from the environment unless you pass `api_key`.
 
 ```typescript
-import { OpenCodeExecutor } from "@f0rbit/runbook-server";
+import { ClaudeCodeExecutor } from "@f0rbit/runbook-server";
 
-const executor = new OpenCodeExecutor({
-  base_url: "http://localhost:3000",
-});
+const created = await ClaudeCodeExecutor.create();
+if (created.ok) {
+  const executor = created.value;
+}
 ```
 
 ### InMemoryAgentExecutor
 
-Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured responses and tracks session creation for test assertions.
+Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured responses and tracks session creation for test assertions. Patterns match against the prompt text.
 
 ```typescript
 import { InMemoryAgentExecutor } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const executor = new InMemoryAgentExecutor({
-  responses: {
-    review: ok({
-      text: JSON.stringify({ approved: true, comments: [] }),
-      metadata: {},
-    }),
-  },
-});
+const executor = new InMemoryAgentExecutor();
+executor.on(/Review/, { text: JSON.stringify({ approved: true, comments: [] }) });
 
 // After running a workflow, inspect session creation:
-console.log(executor.created_sessions); // [{ system_prompt: "...", ... }]
+console.log(executor.created_sessions); // [{ id: "test-session-1", opts: { ... } }]
 ```
 
 ---
@@ -1382,12 +1373,15 @@ type CheckpointError =
 
 ### createServerCheckpointProvider()
 
-Production implementation from `@f0rbit/runbook-server`. Bridges the engine's checkpoint flow with an HTTP endpoint — the engine pauses, the server exposes a POST endpoint, and the CLI prompts the user via stdin.
+Production implementation from `@f0rbit/runbook-server`. Bridges the engine's checkpoint flow with an HTTP endpoint — the engine pauses, the server exposes a POST endpoint, and the CLI prompts the user via stdin. It takes a registry that receives each pending checkpoint; the server creates one per run.
 
 ```typescript
 import { createServerCheckpointProvider } from "@f0rbit/runbook-server";
 
-const checkpoint_provider = createServerCheckpointProvider();
+const pending = new Map<string, PendingCheckpoint>();
+const checkpoint_provider = createServerCheckpointProvider({
+  register: (checkpoint_id, entry) => pending.set(checkpoint_id, entry),
+});
 ```
 
 ### InMemoryCheckpointProvider
@@ -1396,11 +1390,9 @@ Testing implementation from `@f0rbit/runbook/test`. Returns pre-configured respo
 
 ```typescript
 import { InMemoryCheckpointProvider } from "@f0rbit/runbook/test";
-import { ok } from "@f0rbit/corpus";
 
-const checkpoint = new InMemoryCheckpointProvider({
-  approve: ok({ approved: true }),
-});
+const checkpoint = new InMemoryCheckpointProvider();
+checkpoint.on(/approve/, { approved: true });
 ```
 
 ---
@@ -1410,33 +1402,36 @@ const checkpoint = new InMemoryCheckpointProvider({
 From `@f0rbit/runbook-server`. Creates real providers from a `ProviderConfig` object.
 
 ```typescript
-function resolveProviders(config: ProviderConfig): Providers
+function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
 Behavior:
 
 - Always creates a `BunShellProvider`
-- Creates an `OpenCodeExecutor` when `config.agent.type === "opencode"`
-- Creates a `createServerCheckpointProvider()` for checkpoint support
+- Creates a `ClaudeCodeExecutor` when `config.agent.type === "claude-code"`. Other `type` values are accepted, but no executor is created for them
+- Does not create a checkpoint provider; the server creates one for each run
 
 ```typescript
 import { resolveProviders } from "@f0rbit/runbook-server";
 
-const providers = resolveProviders({
-  agent: { type: "opencode", base_url: "http://localhost:3000" },
+const resolved = await resolveProviders({
+  agent: { type: "claude-code" },
 });
+if (resolved.ok) {
+  const providers = resolved.value;
+}
 ```
 
 ## verifyProviders()
 
-Checks that required providers are available for a workflow's step types. Call this before execution to get a clear error if a provider is missing.
+Runs the agent executor's `healthCheck()`, if it has one, retrying with backoff. It does not inspect your workflows.
 
 ```typescript
 import { verifyProviders } from "@f0rbit/runbook-server";
 
-const result = verifyProviders(workflow, providers);
+const result = await verifyProviders(providers);
 if (!result.ok) {
-  console.error(result.error); // "Missing AgentExecutor for agent step 'review'"
+  console.error(result.error.cause, result.error.attempts);
 }
 ```
 
@@ -1447,7 +1442,7 @@ if (!result.ok) {
 Pass providers when creating the engine:
 
 ```typescript
-import { createEngine } from "@f0rbit/runbook-server";
+import { BunShellProvider, createEngine } from "@f0rbit/runbook-server";
 
 const engine = createEngine({
   providers: {
@@ -1466,24 +1461,17 @@ The engine dispatches each step to the appropriate provider. If a step type has 
 ```typescript
 import { InMemoryShellProvider, InMemoryAgentExecutor, InMemoryCheckpointProvider } from "@f0rbit/runbook/test";
 import { createEngine } from "@f0rbit/runbook-server";
-import { ok } from "@f0rbit/corpus";
 
-const engine = createEngine({
-  providers: {
-    shell: new InMemoryShellProvider({
-      "bun test": ok({ stdout: "pass", stderr: "", exit_code: 0 }),
-    }),
-    agent: new InMemoryAgentExecutor({
-      responses: {
-        review: ok({ text: '{"approved":true}', metadata: {} }),
-      },
-    }),
-    checkpoint: new InMemoryCheckpointProvider({
-      approve: ok({ approved: true }),
-    }),
-  },
-});
+const shell = new InMemoryShellProvider();
+shell.on(/bun test/, { stdout: "pass" });
 
+const agent = new InMemoryAgentExecutor();
+agent.on(/Review/, { text: '{"approved":true}' });
+
+const checkpoint = new InMemoryCheckpointProvider();
+checkpoint.on(/approve/, { approved: true });
+
+const engine = createEngine({ providers: { shell, agent, checkpoint } });
 const result = await engine.run(workflow, input);
 ```
 
@@ -1501,8 +1489,6 @@ No mocking — the Provider pattern replaces all external dependencies with real
 ---
 
 ## Steps (concepts/steps.mdx)
-
-# Steps
 
 Steps are the building blocks of workflows. Each step has a Zod input schema, a Zod output schema, and a typed execution function. The engine validates data at every boundary — if a schema doesn't match, you get a typed error, not a runtime crash.
 
@@ -1571,6 +1557,9 @@ const transform = fn({
 Use `ctx.engine` to run sub-workflows with inherited providers:
 
 ```typescript
+import { errors, fn } from "@f0rbit/runbook";
+import { err, ok } from "@f0rbit/corpus";
+
 const orchestrator = fn({
   id: "orchestrator",
   input: z.object({ files: z.array(z.string()) }),
@@ -1579,7 +1568,7 @@ const orchestrator = fn({
     const results = [];
     for (const file of input.files) {
       const result = await ctx.engine.run(process_workflow, { file });
-      if (!result.ok) return result;
+      if (!result.ok) return err(errors.execution(ctx.step_id, result.error.kind));
       results.push(result.value.output);
     }
     return ok({ results });
@@ -1650,10 +1639,10 @@ Dispatch work to an AI coding agent. The agent receives a prompt, executes with 
 |-------|------|-------------|
 | `model` | `{ provider_id: string; model_id: string }` | Model selection |
 | `agent_type` | `string` | Freeform string — not limited to preset values |
-| `timeout_ms` | `number` | Execution timeout |
+| `timeout_ms` | `number` | Timeout. `ClaudeCodeExecutor` treats it as an idle timeout (default 180000) |
 | `system_prompt` | `string` | Inline system prompt |
 | `system_prompt_file` | `string` | Path to markdown file loaded at execution time |
-| `permissions` | `AgentPermission[]` | Agent permissions |
+| `permissions` | `AgentPermission[]` | Agent permissions (see the [guide](/runbook/guides/agent-steps/#permissions)) |
 
 ### Output modes
 
@@ -1729,8 +1718,8 @@ Pause the workflow and wait for human input. The engine suspends execution, the 
 
 1. Engine reaches the checkpoint step and pauses execution
 2. Server exposes a POST endpoint for the checkpoint
-3. CLI displays the prompt and waits for user input via stdin
-4. User input is validated against the output schema
+3. CLI displays the prompt and asks for y/n, then sends `{ approved, notes? }`. For any other output shape, `POST` the value to the endpoint yourself
+4. The value is validated against the output schema
 5. On valid input, execution resumes with the checkpoint output as the step result
 
 ### Example
@@ -1774,8 +1763,6 @@ The checkpoint output replaces the previous step output in the pipeline. If you 
 
 ## Traces (concepts/traces.mdx)
 
-# Traces
-
 Every workflow execution produces a typed event stream. Traces are not string logs — they are structured `TraceEvent` objects that can be queried, diffed, stored, and replayed.
 
 ## Trace
@@ -1804,7 +1791,7 @@ type Trace = {
 
 ## TraceEvent types
 
-The `TraceEvent` type is a discriminated union of 14 event types, grouped by scope.
+The `TraceEvent` type is a discriminated union of 15 event types, grouped by scope. `timestamp` is a `Date` in memory and an ISO 8601 string once serialised to JSON (the HTTP API and `trace.json`).
 
 ### Workflow events
 
@@ -1820,7 +1807,7 @@ Emitted when a workflow begins execution.
   workflow_id: string;
   run_id: string;
   input: unknown;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -1831,22 +1818,26 @@ Emitted when a workflow finishes successfully.
 ```typescript
 {
   type: "workflow_complete";
+  workflow_id: string;
+  run_id: string;
   output: unknown;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### workflow_error
 
-Emitted when a workflow fails.
+Emitted when a workflow's input fails validation or a step fails.
 
 ```typescript
 {
   type: "workflow_error";
-  error: unknown;
+  workflow_id: string;
+  run_id: string;
+  error: WorkflowError;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -1863,7 +1854,7 @@ Emitted when a step begins execution.
   type: "step_start";
   step_id: string;
   input: unknown;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
@@ -1877,40 +1868,40 @@ Emitted when a step finishes successfully.
   step_id: string;
   output: unknown;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### step_error
 
-Emitted when a step fails.
+Emitted when a step fails. If the mapper or input validation fails, there is no preceding `step_start`.
 
 ```typescript
 {
   type: "step_error";
   step_id: string;
-  error: unknown;
+  error: StepError;
   duration_ms: number;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### step_skipped
 
-Emitted when a step is skipped.
+Emitted when a resumed run reuses a step's output from its snapshot.
 
 ```typescript
 {
   type: "step_skipped";
   step_id: string;
   reason: string;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 ### Agent events
 
-Events that capture AI agent interactions within agent steps.
+Events that capture AI agent interactions within agent steps. The tool and text events are only emitted by executors that implement `subscribe`.
 
 #### agent_session_created
 
@@ -1920,8 +1911,8 @@ Emitted when an agent session is created.
 {
   type: "agent_session_created";
   step_id: string;
-  session_id: string;
-  timestamp: number;
+  session: AgentSession; // { id: string; created_at: Date }
+  timestamp: Date;
 }
 ```
 
@@ -1934,8 +1925,8 @@ Emitted when a prompt is sent to an agent.
   type: "agent_prompt_sent";
   step_id: string;
   session_id: string;
-  prompt: string;
-  timestamp: number;
+  text: string;
+  timestamp: Date;
 }
 ```
 
@@ -1948,9 +1939,8 @@ Emitted when an agent invokes a tool.
   type: "agent_tool_call";
   step_id: string;
   session_id: string;
-  tool: string;
-  args: unknown;
-  timestamp: number;
+  call: AgentToolCall; // { tool: string; args: Record<string, unknown>; result?: string }
+  timestamp: Date;
 }
 ```
 
@@ -1964,8 +1954,22 @@ Emitted when a tool returns a result to the agent.
   step_id: string;
   session_id: string;
   tool: string;
-  result: unknown;
-  timestamp: number;
+  result: string;
+  timestamp: Date;
+}
+```
+
+#### agent_text
+
+Emitted for each block of text the agent streams.
+
+```typescript
+{
+  type: "agent_text";
+  step_id: string;
+  session_id: string;
+  text: string;
+  timestamp: Date;
 }
 ```
 
@@ -1977,9 +1981,8 @@ Emitted when an agent completes its response.
 {
   type: "agent_response";
   step_id: string;
-  session_id: string;
-  response: unknown;
-  timestamp: number;
+  response: AgentResponse; // { session_id, text, metadata }
+  timestamp: Date;
 }
 ```
 
@@ -1995,23 +1998,21 @@ Emitted when a checkpoint step pauses the workflow and waits for human input.
 {
   type: "checkpoint_waiting";
   step_id: string;
-  checkpoint_id: string;
   prompt: string;
-  timestamp: number;
+  timestamp: Date;
 }
 ```
 
 #### checkpoint_resolved
 
-Emitted when a human provides input and the checkpoint resumes.
+Part of the union, but the engine does not currently emit it. A resolved checkpoint shows up as the step's `step_complete`.
 
 ```typescript
 {
   type: "checkpoint_resolved";
   step_id: string;
-  checkpoint_id: string;
-  input: unknown;
-  timestamp: number;
+  value: unknown;
+  timestamp: Date;
 }
 ```
 
@@ -2051,7 +2052,7 @@ type TraceEmitter = {
 };
 ```
 
-Use this to emit custom events from within `fn()` steps:
+Use this to emit additional events from within `fn()` steps. They must be one of the `TraceEvent` variants:
 
 ```typescript
 const my_step = fn({
@@ -2063,7 +2064,7 @@ const my_step = fn({
       type: "step_start",
       step_id: "sub-operation",
       input: { detail: "starting sub-operation" },
-      timestamp: Date.now(),
+      timestamp: new Date(),
     });
 
     // ... do work ...
@@ -2079,7 +2080,7 @@ const my_step = fn({
 
 ### CLI
 
-Use `runbook trace <run-id>` to display a trace from the terminal:
+Use `runbook trace <run-id>` to fetch a run's trace from the server and print one line per event (tool calls and tool results are omitted):
 
 ```bash
 runbook trace abc-123
@@ -2087,7 +2088,7 @@ runbook trace abc-123
 
 ### Storage
 
-Traces are stored as `trace.json` in the git artifact store under `refs/runbook/runs/<run-id>`. This keeps traces invisible to `git log` but accessible via the CLI and programmatic APIs.
+With `artifacts.git` enabled, the server stores traces as `trace.json` in the git artifact store under `refs/runbook/runs/<run-id>`. This keeps traces invisible to `git log` but accessible via the CLI and programmatic APIs.
 
 ### Programmatic access
 
@@ -2122,8 +2123,6 @@ if (result.ok) {
 ---
 
 ## Workflows (concepts/workflows.mdx)
-
-# Workflows
 
 Workflows are typed pipelines that chain steps together. Data flows through the pipeline with full type safety — mis-wired connections fail at compile time, not runtime.
 
@@ -2302,7 +2301,7 @@ This ensures:
 Workflows are executed by the engine:
 
 ```typescript
-import { createEngine } from "@f0rbit/runbook-server";
+import { BunShellProvider, createEngine } from "@f0rbit/runbook-server";
 
 const engine = createEngine({
   providers: { shell: new BunShellProvider() },
@@ -2379,7 +2378,7 @@ const review = agent({
 });
 ```
 
-The agent must respond with valid JSON. If parsing or validation fails, the engine returns an `agent_parse_error`.
+The agent must respond with valid JSON. If parsing or validation fails, the engine re-prompts once, then returns an `agent_parse_error`.
 
 ### Build Mode
 
@@ -2393,9 +2392,7 @@ const implement = agent({
     files_changed: z.array(z.string()),
   }),
   prompt: (input) => `Implement: ${input.spec}`,
-  agent_opts: {
-    output_mode: "build",
-  },
+  mode: "build",
 });
 ```
 
@@ -2456,7 +2453,7 @@ agent_opts: {
 }
 ```
 
-The executor implementation decides what `agent_type` means. For example, a Claude Code executor might configure different permissions or tool sets based on the type.
+The executor implementation decides what `agent_type` means. `ClaudeCodeExecutor` passes it to the Claude Agent SDK as the `agent` option.
 
 ## AgentExecutor Interface
 
@@ -2529,15 +2526,13 @@ type AgentPermission = {
 };
 ```
 
-Permissions are passed to `createSession` and enforced by the executor implementation. For example:
+Permissions are passed to `createSession` and interpreted by the executor implementation. `ClaudeCodeExecutor` reads `permission` as a tool name: `allow` entries become the SDK's `allowedTools` and `deny` entries its `disallowedTools`. It ignores `pattern` and `ask`, so a rule cannot be scoped to particular paths. For example:
 
 ```typescript
 agent_opts: {
   permissions: [
-    { permission: "file:read", pattern: "src/**", action: "allow" },
-    { permission: "file:write", pattern: "src/**", action: "allow" },
-    { permission: "file:write", pattern: ".env*", action: "deny" },
-    { permission: "shell:exec", pattern: "*", action: "ask" },
+    { permission: "Read", pattern: "*", action: "allow" },
+    { permission: "Bash", pattern: "*", action: "deny" },
   ],
 }
 ```
@@ -2585,9 +2580,9 @@ const implement = agent({
   output: z.object({ files_changed: z.array(z.string()) }),
   prompt: (input) =>
     `Implement ${input.spec}. Relevant files: ${input.files.join(", ")}`,
+  mode: "build",
   agent_opts: {
     agent_type: "coder",
-    output_mode: "build",
     system_prompt_file: "./prompts/coder.md",
   },
 });
@@ -2647,7 +2642,7 @@ export default defineConfig({
   workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   artifacts: { git: true },
 });
@@ -2683,15 +2678,15 @@ Configure the real providers used at runtime:
 {
   providers?: {
     agent?: {
-      type: string;          // e.g. "opencode"
-      base_url?: string;     // agent executor URL
-      auto_approve?: boolean;
+      type: string;          // "claude-code"
+      base_url?: string;     // not used by the bundled executor
+      auto_approve?: boolean; // not used by the bundled executor
     };
   };
 }
 ```
 
-The `resolveProviders(config)` function in the server package creates real providers from this config. It always creates a `BunShellProvider` for shell steps and creates the appropriate agent executor based on `agent.type`.
+The `resolveProviders(config)` function in the server package creates real providers from this config. It always creates a `BunShellProvider` for shell steps and creates a `ClaudeCodeExecutor` when `agent.type` is `"claude-code"`. Other values are accepted, but no executor is created for them.
 
 ### artifacts
 
@@ -2719,23 +2714,19 @@ Optional string that propagates through the entire system:
 
 The CLI and server find your config file using this priority order (first match wins):
 
-1. **`--config <path>` flag** — Explicit path to a config file
-2. **`runbook.config.ts` in cwd** — Project-local config
-3. **Walk up parent directories** — Find the nearest `runbook.config.ts`
-4. **`~/.config/runbook/runbook.config.ts`** — Global fallback
+1. **`runbook.config.ts` in cwd** — Project-local config
+2. **Walk up parent directories** — Find the nearest `runbook.config.ts`, stopping at a `package.json` marked `private`
+3. **`~/.config/runbook/runbook.config.ts`** — Global fallback
 
 Local configs always take precedence over global. The global fallback enables user-wide workflow definitions separate from project configs.
 
 ```bash
-# Use explicit config
-runbook run my-workflow --config ./custom.config.ts
-
-# Uses runbook.config.ts from cwd or parent directories
-runbook run my-workflow
-
-# Falls back to ~/.config/runbook/runbook.config.ts if no local config found
-runbook run my-workflow
+# Uses runbook.config.ts from cwd or parent directories,
+# falling back to ~/.config/runbook/runbook.config.ts
+runbook serve
 ```
+
+The CLI help lists a `--config` flag, but no command reads it yet.
 
 ## Global Config
 
@@ -2760,7 +2751,7 @@ const question = defineWorkflow(z.object({ question: z.string() }))
 export default defineConfig({
   workflows: [question],
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
 });
 ```
@@ -2835,7 +2826,7 @@ export default defineConfig({
   workflows: [workflow],
   working_directory: "/path/to/project",
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
 });
 ```
@@ -2846,7 +2837,7 @@ export default defineConfig({
 
 - [Configuration](/runbook/concepts/configuration/) — conceptual overview of config format
 - [Providers](/runbook/concepts/providers/) — provider types configured via `providers` field
-- [`@f0rbit/runbook-cli`](/runbook/packages/cli/) — CLI config discovery and `--config` flag
+- [`@f0rbit/runbook-cli`](/runbook/packages/cli/) — CLI commands and config discovery
 - [Agent Steps Guide](/runbook/guides/agent-steps/) — `system_prompt_file` referenced from config
 
 ---
@@ -2877,11 +2868,13 @@ refs/runbook/runs/<run-id>/
     <step-id>/
       input.json     — step input
       output.json    — step output
-      prompt.txt     — agent prompt (agent steps only)
-      response.json  — agent response (agent steps only)
+      prompt.txt     — agent prompt (only if you pass it to store())
+      response.json  — agent response (only if you pass it to store())
 ```
 
 Every file is a git blob, every directory is a git tree. The run ref points to the root tree object.
+
+The server stores only `input.json` and `output.json` per step. Its agent prompts and responses are in `trace.json`.
 
 ## Storing Runs
 
@@ -2926,8 +2919,8 @@ runbook diff <run-id-1> <run-id-2>
 
 ```typescript
 const runs = await store.list();
-const run = await store.get("run-123");
-const step = await store.getStep("run-123", "analyze");
+const trace = await store.getTrace("run-123");
+const step = await store.getStepArtifacts("run-123", "analyze");
 ```
 
 ## Push and Pull
@@ -2998,7 +2991,7 @@ export default defineConfig({
 });
 ```
 
-When enabled, the server automatically stores every workflow run after completion.
+When enabled, the server automatically stores each run when it succeeds or fails (not when cancelled), and when it pauses at a checkpoint.
 
 ---
 
@@ -3232,17 +3225,25 @@ agent_exec.on(/Analyze/, { text: '{"issues": []}' });
 Use Hono's `app.request()` to test server routes without starting a real HTTP server:
 
 ```typescript
-import { createApp } from "@f0rbit/runbook-server";
+import {
+  createEngine,
+  createInMemoryStateStore,
+  createServer,
+} from "@f0rbit/runbook-server";
 
 test("POST /workflows/:id/run", async () => {
-  const app = createApp({ workflows: [workflow], providers });
+  const app = createServer({
+    engine: createEngine({ providers }),
+    state: createInMemoryStateStore(),
+    workflows: new Map([[workflow.id, workflow]]),
+  });
   const res = await app.request("/workflows/code-review/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code: "const x = 1;" }),
+    body: JSON.stringify({ input: { code: "const x = 1;" } }),
   });
 
-  expect(res.status).toBe(200);
+  expect(res.status).toBe(202);
 });
 ```
 
@@ -3273,7 +3274,7 @@ The CLI is a thin HTTP client — all workflow execution happens in the server p
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--url <url>` | Server URL | `http://localhost:4400` (env: `RUNBOOK_URL`) |
-| `--config <path>` | Config file path | Auto-discovered (see [Config Discovery](#config-discovery)) |
+| `--config <path>` | Listed in the help, but no command reads it yet | Auto-discovered (see [Config Discovery](#config-discovery)) |
 | `--help` | Show help | — |
 
 ---
@@ -3286,7 +3287,7 @@ Start the runbook server. Loads config, resolves providers, and starts the Hono 
 
 ```bash
 runbook serve
-runbook serve --config ./my-config.ts
+runbook serve --port 8080
 ```
 
 The server binds to the port specified in your config (default `4400`). It registers all workflows defined in the config and creates the engine with resolved providers.
@@ -3317,7 +3318,7 @@ The command prints the `run_id` and begins streaming trace events until the run 
 
 ### `status`
 
-Get the current status of a run. Supports live streaming via SSE.
+Get the current status of a run. Can follow a run live.
 
 ```bash
 runbook status <run-id>
@@ -3326,7 +3327,7 @@ runbook status <run-id> --live
 
 | Flag | Description |
 |------|-------------|
-| `--live` | Stream trace events via SSE until the run completes |
+| `--live` | Poll for new trace events until the run completes |
 
 Without `--live`, prints a snapshot of the current run state (status, step progress, timing).
 
@@ -3340,7 +3341,7 @@ Display the full typed event stream for a completed run.
 runbook trace <run-id>
 ```
 
-Prints all trace events with timestamps, step IDs, and event payloads. Trace events are typed (not string logs) — covering workflow lifecycle, step execution, agent interactions, and errors.
+Prints one line per trace event with its timestamp (tool calls and tool results are omitted). Trace events are typed (not string logs) — covering workflow lifecycle, step execution, agent interactions, and errors.
 
 ---
 
@@ -3446,9 +3447,8 @@ Sends a cancellation request to the server. The engine aborts the current step a
 
 The CLI discovers configuration in this priority order:
 
-1. `--config <path>` flag (explicit path)
-2. Walk up from `cwd` looking for `runbook.config.ts`
-3. `~/.config/runbook/runbook.config.ts` (global fallback)
+1. Walk up from `cwd` looking for `runbook.config.ts`, stopping at a `package.json` marked `private`
+2. `~/.config/runbook/runbook.config.ts` (global fallback)
 
 The global fallback enables user-wide workflow definitions separate from project-specific configs. Local configs always take precedence.
 
@@ -3459,7 +3459,7 @@ import { defineConfig } from "@f0rbit/runbook";
 export default defineConfig({
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   workflows: [myWorkflow, anotherWorkflow],
 });
@@ -3497,7 +3497,7 @@ bun add @f0rbit/runbook
 
 ## Schemas
 
-All schemas are [Zod](https://zod.dev) objects and serve as the source of truth for their corresponding TypeScript types.
+All schemas are [Zod](https://zod.dev) objects. The exported TypeScript types are written by hand and can differ from them.
 
 ```typescript
 import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
@@ -3509,11 +3509,11 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 | `AgentStepOptsSchema` | Agent step options — `model`, `agent_type`, `timeout_ms`, `system_prompt`, `system_prompt_file`, `permissions` |
 | `ArtifactsConfigSchema` | Artifacts config (`{ git?: boolean }`) |
 | `defineConfig` | Type-safe config helper (identity pass-through for editor autocomplete) |
-| `ProviderConfigSchema` | Provider configuration (shell, agent, checkpoint settings) |
+| `ProviderConfigSchema` | Provider configuration (`{ agent?: ... }`) |
 | `RunbookConfigSchema` | Full runbook config — `server`, `providers`, `artifacts`, `working_directory` |
 | `RunStateSchema` | Run state — `run_id`, `workflow_id`, `status`, `input`, `output`, `error`, timestamps |
 | `ServerConfigSchema` | Server config (`{ port?: number }`) |
-| `TraceEventSchema` | Discriminated union of 14 trace event types |
+| `TraceEventSchema` | Discriminated union of 14 trace event types. Behind the `TraceEvent` type: no `agent_text`, and some fields differ |
 | `TraceSchema` | Complete trace — `run_id`, `workflow_id`, `events`, `status`, `duration_ms` |
 | `WorkflowInfoSchema` | Workflow info — `id`, `input_schema`, `output_schema`, `step_count` |
 
@@ -3523,13 +3523,16 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 import { defineConfig } from "@f0rbit/runbook";
 
 export default defineConfig({
+  workflows: [workflow],
   server: { port: 4400 },
   providers: {
-    agent: { type: "opencode" },
+    agent: { type: "claude-code" },
   },
   working_directory: process.cwd(),
 });
 ```
+
+`agent.type` accepts any string, but an executor is only created for `"claude-code"`.
 
 ---
 
@@ -3551,7 +3554,7 @@ fn<I, O>(opts: {
   input: z.ZodType<I>;
   output: z.ZodType<O>;
   description?: string;
-  run: (input: I, ctx: StepContext) => Promise<O> | O;
+  run: (input: I, ctx: StepContext) => Promise<Result<O, StepError>>;
 }) => Step<I, O>
 ```
 
@@ -3568,7 +3571,7 @@ shell<I, O>(opts: {
   output: z.ZodType<O>;
   description?: string;
   command: (input: I) => string;
-  parse: (result: ShellResult, input: I) => O;
+  parse: (stdout: string, code: number) => Result<O, StepError>;
 }) => Step<I, O>
 ```
 
@@ -3628,11 +3631,11 @@ Returns a `WorkflowBuilder` with a fluent API:
 const workflow = defineWorkflow(z.object({ task: z.string() }))
   .pipe(analyzeStep, (input) => ({ prompt: input.task }))
   .pipe(buildStep, (input, prev) => ({ plan: prev.plan }))
-  .parallel([
-    { step: testStep, mapper: (input, prev) => prev },
-    { step: lintStep, mapper: (input, prev) => prev },
-  ])
-  .build({ id: "my-workflow" });
+  .parallel(
+    [testStep, (input, prev) => prev],
+    [lintStep, (input, prev) => prev],
+  )
+  .done("my-workflow", z.tuple([testStep.output, lintStep.output]));
 ```
 
 Key builder methods:
@@ -3640,9 +3643,10 @@ Key builder methods:
 | Method | Description |
 |--------|-------------|
 | `.pipe(step, mapper)` | Append a step. Mapper receives `(workflow_input, previous_step_output)` — both fully typed. |
-| `.parallel(defs)` | Fan out to multiple steps. Returns a tuple type of all parallel step outputs. |
-| `.build({ id })` | Finalize into a `Workflow` object. |
-| `.asStep()` | Wrap the workflow as a `Step` for composition into other workflows. |
+| `.parallel(...defs)` | Fan out to multiple `[step, mapper]` tuples. Returns a tuple type of all parallel step outputs. |
+| `.done(id, output)` | Finalize into a `Workflow` object. |
+
+The finished `Workflow` has `.asStep()`, which wraps it as a `Step` for composition into other workflows.
 
 ---
 
@@ -3660,9 +3664,9 @@ Class implementing the `TraceEmitter` interface. Collects typed trace events dur
 |--------|-----------|
 | `emit` | `(event: TraceEvent) => void` |
 | `onEvent` | `(listener: (event: TraceEvent) => void) => void` |
-| `toTrace` | `(run_id: string, workflow_id: string, status: string, duration_ms: number) => Trace` |
+| `toTrace` | `(run_id: string, workflow_id: string, status: "success" \| "failure", duration_ms: number) => Trace` |
 
-Traces are typed event streams, not string logs. The `TraceEventSchema` is a discriminated union of 14 event types covering workflow lifecycle, step execution, agent interactions, and errors.
+Traces are typed event streams, not string logs. The `TraceEvent` type is a discriminated union of 15 event types covering workflow lifecycle, step execution, agent interactions, and checkpoints. See [Traces](/runbook/concepts/traces/).
 
 ---
 
@@ -3692,7 +3696,7 @@ The `errors` object provides constructors for all error types used in `Result<T,
 
 ## Type Exports
 
-All types are inferred from Zod schemas or defined alongside their modules. 42 type exports total.
+41 type exports total.
 
 ### Error Types
 
@@ -3733,10 +3737,10 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 
 | Type | Description |
 |------|-------------|
-| `AgentExecutorConfig` | Agent executor config (inferred from `AgentExecutorConfigSchema`) |
-| `ProviderConfig` | Provider config (inferred from `ProviderConfigSchema`) |
-| `RunbookConfig` | Full config (inferred from `RunbookConfigSchema`) |
-| `ServerConfig` | Server config (inferred from `ServerConfigSchema`) |
+| `AgentExecutorConfig` | Agent executor config |
+| `ProviderConfig` | Provider config |
+| `RunbookConfig` | Full config, including `workflows` |
+| `ServerConfig` | Server config |
 
 ### Workflow Types
 
@@ -3744,7 +3748,7 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 |------|-------------|
 | `MapperFn` | `(workflow_input, previous_output) => step_input` |
 | `ParallelOutputTuple` | Tuple type of parallel step outputs |
-| `ParallelStepDef` | Definition for a parallel step (`{ step, mapper }`) |
+| `ParallelStepDef` | Definition for a parallel step (`[step, mapper]`) |
 | `Workflow` | Finalized workflow object |
 | `WorkflowBuilder` | Fluent builder for constructing workflows |
 
@@ -3754,25 +3758,26 @@ All types are inferred from Zod schemas or defined alongside their modules. 42 t
 |------|-------------|
 | `Step` | Step object with typed input/output |
 | `StepContext` | Context passed to step `run` function (includes `engine` for sub-workflows) |
-| `StepKind` | `"fn" \| "shell" \| "agent" \| "checkpoint"` |
+| `StepKind` | Discriminated union on `kind` (`"fn"`, `"shell"`, `"agent"`, `"checkpoint"`) with each kind's functions |
 | `StepNode` | Internal workflow graph node |
 
 ### Engine & State Types
 
 | Type | Description |
 |------|-------------|
-| `EngineHandle` | Handle returned from engine.run() for tracking execution |
+| `EngineHandle` | The `run` interface exposed as `ctx.engine` |
 | `RunResult` | Final result of a workflow run |
-| `RunState` | Run state (inferred from `RunStateSchema`) |
+| `RunSnapshot` | Completed step outputs, used to resume a run |
+| `RunState` | State of a run |
 | `PendingCheckpoint` | Checkpoint awaiting external input |
 
 ### Trace Types
 
 | Type | Description |
 |------|-------------|
-| `Trace` | Complete trace (inferred from `TraceSchema`) |
+| `Trace` | Complete trace of a run |
 | `TraceEmitter` | Interface for emitting trace events |
-| `TraceEvent` | Union of 14 trace event types (inferred from `TraceEventSchema`) |
+| `TraceEvent` | Union of 15 trace event types |
 
 ---
 
@@ -3805,13 +3810,12 @@ Drop-in agent executor for tests. Script responses by prompt pattern.
 ```typescript
 const agent = new InMemoryAgentExecutor();
 agent.on("analyze this code", {
-  output: { summary: "looks good" },
-  session_id: "test-1",
+  text: '{"summary": "looks good"}',
 });
 
 // After execution:
-agent.created_sessions; // Array of CreateSessionOpts
-agent.prompted;         // Array of { session_id, prompt, opts }
+agent.created_sessions; // Array of { id, opts }
+agent.prompted;         // Array of { session_id, opts }
 ```
 
 ### `InMemoryCheckpointProvider`
@@ -3823,7 +3827,7 @@ const checkpoints = new InMemoryCheckpointProvider();
 checkpoints.on("approve this plan", { approved: true });
 
 // After execution:
-checkpoints.prompted; // Array of { prompt, step_id }
+checkpoints.prompted; // Array of { message }
 ```
 
 ---
@@ -3858,10 +3862,10 @@ const store = createGitArtifactStore();
 ```
 
 ```typescript
-function createGitArtifactStore(): GitArtifactStore
+function createGitArtifactStore(default_cwd?: string): GitArtifactStore
 ```
 
-Returns a `GitArtifactStore` instance. All methods accept an optional `cwd` parameter for targeting a specific git repository.
+Returns a `GitArtifactStore` instance targeting `default_cwd`. `store`, `list`, `push` and `pull` also accept a `cwd` option that overrides it.
 
 ---
 
@@ -3893,7 +3897,7 @@ const result = await store.store({
   output: { passed: true },
   trace: collectedTrace,
   duration_ms: 4200,
-  steps: [{ step_id: "tsc", input: {}, output: { exit_code: 0 } }],
+  steps: new Map([["tsc", { step_id: "tsc", input: {}, output: { exit_code: 0 } }]]),
 }, { commit_sha: "a1b2c3d", cwd: "/my/repo" });
 ```
 
@@ -3962,14 +3966,7 @@ type StorableRun = {
   output: unknown;
   trace: Trace;
   duration_ms: number;
-  steps?: Array<{
-    step_id: string;
-    input: unknown;
-    output: unknown;
-    prompt?: string;
-    response?: string;
-    iterations?: number;
-  }>;
+  steps?: Map<string, StepArtifacts>;
 };
 ```
 
@@ -3992,8 +3989,8 @@ Summary returned by `list()`.
 type StoredRunInfo = {
   run_id: string;
   workflow_id: string;
-  status: string;
-  started_at: string;
+  status: "success" | "failure";
+  started_at: Date;
   duration_ms: number;
   commit_sha?: string;
 };
@@ -4009,8 +4006,8 @@ type StepArtifacts = {
   input: unknown;
   output: unknown;
   prompt?: string;
-  response?: string;
-  iterations?: number;
+  response?: AgentResponse;
+  iterations?: AgentResponse[];
 };
 ```
 
@@ -4065,10 +4062,10 @@ Discriminated union of error types:
 
 ```typescript
 type GitStoreError =
-  | { kind: "git_not_found"; message: string }
-  | { kind: "ref_not_found"; run_id: string; message: string }
+  | { kind: "git_not_found"; cwd: string }
+  | { kind: "ref_not_found"; run_id: string }
   | { kind: "git_command_failed"; command: string; stderr: string; exit_code: number }
-  | { kind: "parse_error"; file: string; message: string };
+  | { kind: "parse_error"; path: string; cause: string };
 ```
 
 | Kind | When |
@@ -4092,9 +4089,12 @@ refs/runbook/runs/<run-id>
     └── <step-id>/
         ├── input.json   # step input
         ├── output.json  # step output
-        ├── prompt.txt   # agent/checkpoint prompt (if applicable)
-        └── response.txt # agent response (if applicable)
+        ├── prompt.txt      # if passed in StorableRun.steps
+        ├── response.json   # if passed in StorableRun.steps
+        └── iterations.json # if passed in StorableRun.steps
 ```
+
+The server does not pass `steps`, so its runs hold only `input.json` and `output.json` per step.
 
 These refs are invisible to `git log` — they live outside the normal commit graph. The store uses low-level git commands to create blob objects, assemble trees, and update refs without creating commits in the main history.
 
@@ -4140,22 +4140,26 @@ import { createEngine } from "@f0rbit/runbook-server";
 ### `createEngine`
 
 ```typescript
-function createEngine(opts: EngineOpts): Engine
+function createEngine(opts?: EngineOpts): Engine
 ```
 
-Creates the workflow execution engine. The engine dispatches step execution to providers — it never calls `Bun.spawn` or `fetch` directly.
+Creates the workflow execution engine. The engine dispatches shell, agent and checkpoint steps to providers.
 
 ```typescript
+import { BunShellProvider, ClaudeCodeExecutor, createEngine } from "@f0rbit/runbook-server";
+
+const agent = await ClaudeCodeExecutor.create();
+if (!agent.ok) process.exit(1);
+
 const engine = createEngine({
   providers: {
     shell: new BunShellProvider(),
-    agent: new OpenCodeExecutor({ model: "claude-sonnet" }),
-    checkpoint: createServerCheckpointProvider(registry),
+    agent: agent.value,
   },
   working_directory: "/path/to/project",
 });
 
-const handle = engine.run(workflow, input, opts);
+const result = await engine.run(workflow, input, opts);
 ```
 
 ### `Engine` (type)
@@ -4164,13 +4168,13 @@ Engine instance. Primary method:
 
 | Method | Signature |
 |--------|-----------|
-| `run` | `(workflow: Workflow, input: unknown, opts?: RunOpts) => EngineHandle` |
+| `run` | `<I, O>(workflow: Workflow<I, O>, input: I, opts?: RunOpts) => Promise<Result<RunResult<O>, WorkflowError>>` |
 
 ### `EngineOpts` (type)
 
 ```typescript
 type EngineOpts = {
-  providers: {
+  providers?: {
     shell?: ShellProvider;
     agent?: AgentExecutor;
     checkpoint?: CheckpointProvider;
@@ -4183,7 +4187,16 @@ The `working_directory` propagates to shell `opts.cwd` and agent `createSession`
 
 ### `RunOpts` (type)
 
-Options passed to `engine.run()` for controlling execution behavior (run ID, trace collector, abort signal).
+```typescript
+type RunOpts = {
+  run_id?: string;
+  signal?: AbortSignal;
+  on_trace?: (event: TraceEvent) => void;
+  checkpoint?: CheckpointProvider;
+  snapshot?: RunSnapshot;       // skip steps whose output is already known
+  working_directory?: string;   // per-run override
+};
+```
 
 ---
 
@@ -4192,7 +4205,7 @@ Options passed to `engine.run()` for controlling execution behavior (run ID, tra
 ```typescript
 import {
   BunShellProvider,
-  OpenCodeExecutor,
+  ClaudeCodeExecutor,
   createServerCheckpointProvider,
   resolveProviders,
   verifyProviders,
@@ -4206,54 +4219,69 @@ Real shell provider using `Bun.spawn`. Executes commands in a subprocess with co
 ```typescript
 const shell = new BunShellProvider();
 const result = await shell.exec("tsc --noEmit", { cwd: "/my/project" });
-// result: { stdout: string, stderr: string, exit_code: number }
+if (result.ok) {
+  const { stdout, stderr, exit_code } = result.value;
+}
 ```
 
-### `OpenCodeExecutor`
+### `ClaudeCodeExecutor`
 
-Agent executor implementation for the [OpenCode](https://opencode.ai) agent. Manages sessions, prompts, and tool calls.
+The bundled agent executor, built on `@anthropic-ai/claude-agent-sdk`. Manages sessions, prompts, and tool calls. Construct it with `ClaudeCodeExecutor.create()`.
 
 ```typescript
-const executor = new OpenCodeExecutor(opts);
+const created = await ClaudeCodeExecutor.create();
+if (!created.ok) process.exit(1);
+
+const executor = created.value;
 const session = await executor.createSession({ working_directory: "/project" });
-const response = await executor.prompt(session, "analyze this code", { mode: "analyze" });
+if (session.ok) {
+  const response = await executor.prompt(session.value.id, { text: "analyze this code" });
+}
 ```
 
-### `OpenCodeExecutorOpts` (type)
+### `ClaudeCodeExecutorOpts` (type)
 
 ```typescript
-type OpenCodeExecutorOpts = {
-  model?: string;
+type ClaudeCodeExecutorOpts = {
+  api_key?: string; // defaults to ANTHROPIC_API_KEY from the environment
 };
 ```
 
 ### `createServerCheckpointProvider`
 
-Creates a checkpoint provider that bridges the engine's pause/resume flow with the HTTP endpoint. When a checkpoint step executes, the engine pauses and the server exposes a `POST` endpoint for external resolution. The CLI prompts stdin and sends the response.
+Creates a checkpoint provider that bridges the engine's pause/resume flow with the HTTP endpoint. When a checkpoint step executes, the engine pauses and the pending checkpoint is registered so a `POST` request can resolve it. The server creates one per run.
 
 ```typescript
-const registry: PendingCheckpointRegistry = new Map();
-const checkpoint = createServerCheckpointProvider(registry);
+const pending = new Map<string, PendingCheckpoint>();
+const checkpoint = createServerCheckpointProvider({
+  register: (checkpoint_id, entry) => pending.set(checkpoint_id, entry),
+});
 ```
 
 ### `PendingCheckpointRegistry` (type)
 
-Registry that tracks pending checkpoints. Maps run/step IDs to their resolve/reject callbacks so the HTTP endpoint can complete them.
+```typescript
+type PendingCheckpointRegistry = {
+  register: (checkpoint_id: string, checkpoint: PendingCheckpoint) => void;
+};
+```
 
 ### `resolveProviders`
 
 ```typescript
-function resolveProviders(config: ProviderConfig): ResolvedProviders
+function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
-Creates real provider instances from a `ProviderConfig` object. Always creates a `BunShellProvider`. Creates an `OpenCodeExecutor` when `agent.type === "opencode"`.
+Creates real provider instances from a `ProviderConfig` object. Always creates a `BunShellProvider`. Creates a `ClaudeCodeExecutor` when `agent.type === "claude-code"`. `type` accepts any string, but no executor is created for other values, so agent steps fail.
 
 ```typescript
-const providers = resolveProviders({
-  agent: { type: "opencode" },
+const resolved = await resolveProviders({
+  agent: { type: "claude-code" },
 });
-// providers.shell  → BunShellProvider
-// providers.agent  → OpenCodeExecutor
+if (resolved.ok) {
+  // resolved.value.shell  → BunShellProvider
+  // resolved.value.agent  → ClaudeCodeExecutor
+}
 ```
 
 ### `verifyProviders`
@@ -4261,23 +4289,23 @@ const providers = resolveProviders({
 ```typescript
 function verifyProviders(
   providers: ResolvedProviders,
-  workflow: Workflow
-): Result<void, VerifyError>
+  opts?: { max_retries?: number; base_delay_ms?: number },
+): Promise<Result<void, VerifyError>>
 ```
 
-Checks that all required providers exist for a workflow's step types. Returns an error if a workflow contains `agent` steps but no `AgentExecutor` is configured, for example.
+Calls the agent executor's `healthCheck()`, if it has one, retrying with backoff. The `ClaudeCodeExecutor` health check always succeeds, so a bad API key only shows up on the first prompt.
 
 ### `ResolvedProviders` (type)
 
-Result of `resolveProviders`. Contains the instantiated provider objects.
+The `providers` field of `EngineOpts`, as returned by `resolveProviders`.
 
 ### `ResolveError` (type)
 
-Error returned when provider resolution fails (e.g., unknown agent type).
+`{ kind: "agent_init_failed"; cause: string }`
 
 ### `VerifyError` (type)
 
-Error returned when a workflow requires providers that aren't configured.
+`{ kind: "health_check_failed"; cause: string; attempts: number }`
 
 ---
 
@@ -4297,13 +4325,17 @@ Creates a [Hono](https://hono.dev) HTTP server with the following routes:
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| `POST` | `/runs` | Submit a new workflow run |
+| `GET` | `/health` | Health check |
+| `GET` | `/workflows` | List registered workflows |
+| `POST` | `/workflows/:id/run` | Submit a run with body `{ input, working_directory? }`; returns `202` and `{ run_id }` |
+| `POST` | `/workflows/:id/resume/:run_id` | Resume from a checkpoint as a new run |
+| `GET` | `/runs` | List in-memory runs |
+| `GET` | `/runs/history` | List runs archived in the git store |
 | `GET` | `/runs/:id` | Get run status |
 | `GET` | `/runs/:id/trace` | Get run trace |
-| `GET` | `/runs/:id/events` | SSE stream of trace events |
-| `POST` | `/runs/:id/checkpoints/:step` | Resolve a pending checkpoint |
+| `GET` | `/runs/:id/events` | Events collected so far, in SSE format; the stream then closes |
+| `POST` | `/runs/:id/checkpoints/:checkpoint_id` | Resolve a pending checkpoint with body `{ value }` |
 | `POST` | `/runs/:id/cancel` | Cancel a running workflow |
-| `GET` | `/workflows` | List registered workflows |
 
 ### `ServerDeps` (type)
 
@@ -4313,8 +4345,8 @@ Dependencies injected into the server:
 type ServerDeps = {
   engine: Engine;
   state: RunStateStore;
-  workflows: Map<string, Workflow>;
-  checkpoint_registry: PendingCheckpointRegistry;
+  workflows: Map<string, Workflow<any, any>>;
+  git_store?: GitArtifactStore;
 };
 ```
 
@@ -4342,23 +4374,28 @@ import { createInMemoryStateStore } from "@f0rbit/runbook-server";
 function createInMemoryStateStore(): RunStateStore
 ```
 
-Creates an in-memory state store for tracking run states. This is the v0.1 implementation — no persistence across server restarts.
+Creates an in-memory state store for tracking run states. The store itself does not persist across server restarts.
 
 ```typescript
 const state = createInMemoryStateStore();
-await state.set(run_id, { status: "running", ... });
-const run = await state.get(run_id);
+state.create(run_id, "code-review", { code: "const x = 1;" });
+state.update(run_id, { status: "running" });
+const run = state.get(run_id);
 ```
 
 ### `RunStateStore` (type)
 
-Interface for run state persistence:
+Interface for run state. `get`, `update` and the controller lookups also accept a unique ID prefix.
 
 | Method | Signature |
 |--------|-----------|
-| `get` | `(run_id: string) => Promise<RunState \| undefined>` |
-| `set` | `(run_id: string, state: RunState) => Promise<void>` |
-| `list` | `() => Promise<RunState[]>` |
+| `create` | `(run_id: string, workflow_id: string, input: unknown) => void` |
+| `get` | `(run_id: string) => RunState \| undefined` |
+| `update` | `(run_id: string, patch: Partial<RunState>) => void` |
+| `list` | `() => RunState[]` |
+| `createController` | `(run_id: string) => AbortController` |
+| `getController` | `(run_id: string) => AbortController \| undefined` |
+| `removeController` | `(run_id: string) => void` |
 
 ---
 
@@ -4372,8 +4409,6 @@ Interface for run state persistence:
 ---
 
 ## Comparisons (use-cases/comparisons.mdx)
-
-# Comparisons
 
 Runbook occupies a specific niche: **typed workflow orchestration where AI agents are first-class step types**. Most tools in adjacent spaces solve different problems or make different trade-offs.
 
@@ -4497,7 +4532,7 @@ Building your own with Zod + fetch + Bun.spawn.
 
 ## Use Cases (use-cases/overview.mdx)
 
-# The Problem
+## The Problem
 
 Software teams increasingly use AI coding agents for real development work. But there is no standard way to:
 
@@ -4513,7 +4548,7 @@ Software teams increasingly use AI coding agents for real development work. But 
 
 ---
 
-# The Solution
+## The Solution
 
 Runbook is a typed workflow engine where AI agents are first-class step types alongside pure functions, shell commands, and human checkpoints.
 
@@ -4530,9 +4565,9 @@ Runbook is a typed workflow engine where AI agents are first-class step types al
 
 ---
 
-# Use Cases
+## Use Cases
 
-## 1. Automated Code Review Pipeline
+### 1. Automated Code Review Pipeline
 
 ```
 read PR diff → agent: analyze → agent: suggest fixes
@@ -4579,7 +4614,7 @@ const fix = agent({
 });
 ```
 
-## 2. Feature Implementation Workflow
+### 2. Feature Implementation Workflow
 
 ```
 parse spec → agent: plan (analyze mode) → checkpoint: approve
@@ -4613,7 +4648,7 @@ const approve = checkpoint({
 });
 ```
 
-## 3. CI/CD with Agent Steps
+### 3. CI/CD with Agent Steps
 
 ```
 shell: build → shell: test → agent: analyze failures
@@ -4622,7 +4657,7 @@ shell: build → shell: test → agent: analyze failures
 
 Shell steps handle standard CI tasks. When tests fail, an agent step analyzes the failure output and produces a structured diagnosis. The checkpoint gates deployment on human approval.
 
-## 4. Documentation Generation
+### 4. Documentation Generation
 
 ```
 agent: scan codebase → agent: generate docs → shell: format
@@ -4631,7 +4666,7 @@ agent: scan codebase → agent: generate docs → shell: format
 
 The scanning agent produces a structured codebase map. The generation agent uses that map to produce documentation. Shell steps handle formatting (Prettier, markdownlint). The checkpoint lets a human review before merge.
 
-## 5. Incident Response Runbook
+### 5. Incident Response Runbook
 
 ```
 shell: collect logs → agent: analyze root cause → agent: draft fix
@@ -4642,7 +4677,7 @@ Shell steps collect logs and metrics. Agent steps analyze root cause and draft a
 
 ---
 
-# Who Is This For
+## Who Is This For
 
 **Teams building AI-augmented dev tooling** — A typed pipeline runtime, not another prompt chain library. Define workflows in TypeScript with compile-time safety, test them deterministically, and audit every execution.
 
@@ -4663,14 +4698,12 @@ Shell steps collect logs and metrics. Agent steps analyze root cause and draft a
 
 ## Architecture (resources/architecture.mdx)
 
-# Architecture Overview
-
-Runbook uses a **client/server architecture**. The engine runs in a persistent server process. The CLI is a thin HTTP client that submits runs and streams results.
+Runbook uses a **client/server architecture**. The engine runs in a persistent server process. The CLI is a thin HTTP client that submits runs and polls for results.
 
 ```
 ┌─────────┐         ┌──────────────────────────────────────────────┐
 │   CLI   │──HTTP──▶│  Server (Hono)                               │
-│         │◀──SSE───│                                              │
+│         │◀─poll───│                                              │
 └─────────┘         │  ┌────────────────────────────────────────┐  │
                     │  │  Engine                                 │  │
                     │  │  ├── fn steps      (in-process)         │  │
@@ -4688,30 +4721,30 @@ Runbook uses a **client/server architecture**. The engine runs in a persistent s
 
 ---
 
-# Components
+## Components
 
-## Server — `@f0rbit/runbook-server`
+### Server — `@f0rbit/runbook-server`
 
-Hono HTTP server that hosts the execution engine, manages run state, and dispatches steps to providers. Runs as a persistent process via `bun run serve`.
+Hono HTTP server that hosts the execution engine, manages run state, and dispatches steps to providers. Runs as a persistent process via `runbook serve`.
 
 **Responsibilities:**
 - Accept workflow run requests via HTTP
 - Create and manage `RunState` for each execution
 - Dispatch steps to the appropriate provider
-- Stream trace events to clients via SSE
+- Serve trace events to clients
 - Expose checkpoint endpoints for human approval flow
 
-## CLI — `@f0rbit/runbook-cli`
+### CLI — `@f0rbit/runbook-cli`
 
 Thin HTTP client published as the `runbook` binary. No business logic — all execution happens server-side.
 
 **Responsibilities:**
 - Submit workflow runs to the server
-- Stream real-time trace events via SSE
+- Show trace events as they arrive, by polling
 - Handle checkpoint prompts via stdin
-- Discover config files (`--config` flag → `runbook.config.ts` in cwd → walk up → global fallback)
+- Discover config files (`runbook.config.ts` in cwd → walk up → global fallback)
 
-## Core SDK — `@f0rbit/runbook`
+### Core SDK — `@f0rbit/runbook`
 
 Type definitions, step builders, workflow builder, and trace types. Consumed by both the server and users who define workflows.
 
@@ -4719,12 +4752,12 @@ Type definitions, step builders, workflow builder, and trace types. Consumed by 
 - Step builders: `fn()`, `shell()`, `agent()`, `checkpoint()`
 - Workflow builder: `defineWorkflow()`, `.pipe()`, `.parallel()`, `.done()`
 - Sub-workflow composition: `.asStep()`
-- Trace types: `TraceEvent` and all 14 event type definitions
+- Trace types: `TraceEvent` and all 15 event variants
 - Test providers: `@f0rbit/runbook/test` subpath export
 
 No runtime dependencies beyond Zod and `@f0rbit/corpus`.
 
-## Git Store — `@f0rbit/runbook-git-store`
+### Git Store — `@f0rbit/runbook-git-store`
 
 Stores completed runs as git objects under `refs/runbook/runs/<run-id>`. Invisible to `git log` — does not pollute the repository's commit history.
 
@@ -4732,7 +4765,7 @@ Stores completed runs as git objects under `refs/runbook/runs/<run-id>`. Invisib
 
 ---
 
-# Engine Dispatch Flow
+## Engine Dispatch Flow
 
 ```
 1. Client submits run via HTTP POST
@@ -4770,15 +4803,15 @@ Every step boundary is guarded by Zod validation. If input or output fails to pa
 
 ---
 
-# Provider Wiring
+## Provider Wiring
 
 `resolveProviders(config)` creates real providers from `ProviderConfig`:
 
 | Provider | Created when | Implementation |
 |---|---|---|
 | `ShellProvider` | Always | `BunShellProvider` — executes via `Bun.spawn` |
-| `AgentExecutor` | `agent.type === "opencode"` | `OpenCodeExecutor` — dispatches to OpenCode sessions |
-| `CheckpointProvider` | Always | `createServerCheckpointProvider()` — bridges engine pause with HTTP endpoint |
+| `AgentExecutor` | `agent.type === "claude-code"` | `ClaudeCodeExecutor` — runs Claude Code sessions. No executor is created for other `type` values |
+| `CheckpointProvider` | Per run, by the server | `createServerCheckpointProvider()` — bridges engine pause with HTTP endpoint |
 
 Providers are **injected, never hardcoded**. The engine receives providers at construction time and dispatches to them by interface. Swap any provider for an in-memory fake in tests:
 
@@ -4791,19 +4824,21 @@ import {
 } from "@f0rbit/runbook/test";
 
 const engine = createEngine({
-  shell: new InMemoryShellProvider(),
-  agent: new InMemoryAgentExecutor(),
-  checkpoint: new InMemoryCheckpointProvider(),
+  providers: {
+    shell: new InMemoryShellProvider(),
+    agent: new InMemoryAgentExecutor(),
+    checkpoint: new InMemoryCheckpointProvider(),
+  },
 });
 ```
 
 ---
 
-# State Management
+## State Management
 
-v0.1 uses an **in-memory state store** (`createInMemoryStateStore()`). State is lost on server restart. SQLite + Drizzle persistence is planned for future versions.
+v0.1 uses an **in-memory state store** (`createInMemoryStateStore()`). State is lost on server restart, except that with `artifacts.git` the server reloads archived runs from git (without their inputs). SQLite + Drizzle persistence is planned for future versions.
 
-## RunState
+### RunState
 
 Each workflow execution produces a `RunState` with:
 
@@ -4814,41 +4849,40 @@ Each workflow execution produces a `RunState` with:
 | `status` | `"pending" \| "running" \| "success" \| "failure" \| "cancelled"` | Current execution status |
 | `input` | `unknown` | Validated workflow input |
 | `output` | `unknown` | Final workflow output (on success) |
-| `error` | `StepError` | Error details (on failure) |
-| `trace` | `TraceEvent[]` | Complete event stream |
+| `error` | `WorkflowError \| undefined` | Error details (on failure) |
+| `trace` | `Trace` | Trace, with the events so far in `trace.events` |
 | `started_at` | `Date` | Execution start time |
-| `completed_at` | `Date \| null` | Execution end time |
-| `pending_checkpoints` | `Checkpoint[]` | Checkpoints awaiting human input |
+| `completed_at` | `Date \| undefined` | Execution end time |
+| `pending_checkpoints` | `Map<string, PendingCheckpoint>` | Checkpoints awaiting human input, by checkpoint ID |
 
 ---
 
-# Trace System
+## Trace System
 
-Every execution produces a typed event stream. Events are emitted in real-time and are streamable to the CLI via SSE.
+Every execution produces a typed event stream. Events are collected as the run progresses, and the CLI polls for new ones.
 
-**14 event types** covering the full lifecycle:
+**15 event types** covering the full lifecycle:
 
 | Category | Events |
 |---|---|
-| Workflow lifecycle | `workflow:start`, `workflow:complete`, `workflow:error` |
-| Step execution | `step:start`, `step:complete`, `step:error`, `step:skip` |
-| Agent sessions | `agent:session:create`, `agent:session:message`, `agent:session:complete` |
-| Checkpoints | `checkpoint:pending`, `checkpoint:resolved` |
-| Parallel execution | `parallel:start`, `parallel:complete` |
+| Workflow lifecycle | `workflow_start`, `workflow_complete`, `workflow_error` |
+| Step execution | `step_start`, `step_complete`, `step_error`, `step_skipped` |
+| Agent sessions | `agent_session_created`, `agent_prompt_sent`, `agent_tool_call`, `agent_tool_result`, `agent_text`, `agent_response` |
+| Checkpoints | `checkpoint_waiting`, `checkpoint_resolved` |
 
-Each event carries structured metadata — step ID, timestamps, input/output snapshots, duration. Traces are not string logs. They are typed objects you can filter, aggregate, and store.
+Each event carries a `type`, a `timestamp` and structured fields such as step ID, input, output or duration. Traces are not string logs. They are typed objects you can filter, aggregate, and store.
 
 ---
 
-# Agent Executor Dispatch
+## Agent Executor Dispatch
 
 When the engine encounters an `agent()` step, it dispatches to the `AgentExecutor` interface:
 
 ```
-1. createSession({ working_directory, permissions })
+1. createSession({ title, system_prompt, working_directory, permissions })
          │
          ▼
-2. sendPrompt({ prompt, model, timeout_ms })
+2. prompt(session_id, { text, model, agent_type, timeout_ms, signal })
          │
          ▼
 3. Receive AgentResponse { text, metadata }
@@ -4862,11 +4896,11 @@ When the engine encounters an `agent()` step, it dispatches to the `AgentExecuto
 5. Validate against step's Zod output schema
 ```
 
-The `AgentExecutor` interface is intentionally minimal — `createSession` and `sendPrompt`. This makes it straightforward to implement new executors for different agent runtimes.
+The `AgentExecutor` interface is intentionally minimal — only `createSession` and `prompt` are required. This makes it straightforward to implement new executors for different agent runtimes.
 
 ---
 
-# Current Status
+## Current Status
 
 **v0.1 — shipped:**
 - Linear pipelines with `pipe()`
@@ -4874,7 +4908,7 @@ The `AgentExecutor` interface is intentionally minimal — `createSession` and `
 - 4 step types: `fn()`, `shell()`, `agent()`, `checkpoint()`
 - In-memory state store
 - Git artifact storage
-- OpenCode executor
+- Claude Code executor
 - Sub-workflow composition via `asStep()`
 - `fn()` step escape hatch with `ctx.engine` for dynamic control flow
 
@@ -4883,7 +4917,7 @@ The `AgentExecutor` interface is intentionally minimal — `createSession` and `
 - Conditional branching
 - Retry policies
 - Workflow visualizer
-- Additional agent executors (Claude Code, Aider, Goose)
+- Additional agent executors (OpenCode, Aider, Goose)
 - MCP integration
 - Node.js support
 
@@ -4899,8 +4933,6 @@ The `AgentExecutor` interface is intentionally minimal — `createSession` and `
 ---
 
 ## LLM Docs (resources/llms.mdx)
-
-# LLM-Friendly Documentation
 
 @f0rbit/runbook provides machine-readable documentation files optimized for consumption by AI assistants, LLM-powered coding tools, and automated documentation pipelines.
 
