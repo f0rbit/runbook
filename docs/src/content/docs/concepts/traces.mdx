@@ -33,6 +33,14 @@ type Trace = {
 
 The `TraceEvent` type is a discriminated union of 15 event types, grouped by scope. `timestamp` is a `Date` in memory and an ISO 8601 string once serialised to JSON (the HTTP API and `trace.json`).
 
+`TraceEventSchema` and `TraceSchema` match these types and accept either form, returning `Date` values:
+
+```typescript
+const trace = TraceSchema.parse(JSON.parse(stored_json));
+```
+
+Only dates that the types declare (`timestamp`, `session.created_at`) are restored. `input`, `output` and `value` are `unknown`, so a `Date` inside them stays a string. The same applies to a run resumed after a server restart: replayed step outputs are what JSON kept, and a run whose stored input no longer passes the workflow's input schema is refused.
+
 ### Workflow events
 
 Events that mark the lifecycle of the entire workflow.

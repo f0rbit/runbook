@@ -706,5 +706,9 @@ function agentErrorMessage(error: AgentError): string {
 			return error.cause;
 		case "timeout":
 			return `Agent timed out after ${error.timeout_ms}ms — session: ${error.session_id}`;
+		case "unsupported_permission": {
+			const { action, permission, pattern } = error.rule;
+			return `Unsupported permission rule (${action} ${permission} "${pattern}"): ${error.reason}`;
+		}
 	}
 }

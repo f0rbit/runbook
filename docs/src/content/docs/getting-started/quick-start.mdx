@@ -82,7 +82,19 @@ const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 ```
 
-To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`.
+To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`. `create()` returns a `Result`, so check it before building the engine:
+
+```typescript
+import { ClaudeCodeExecutor } from "@f0rbit/runbook-server";
+
+const claude = await ClaudeCodeExecutor.create();
+if (!claude.ok) throw new Error(`could not create the executor: ${claude.error.kind}`);
+
+const live_engine = createEngine({ providers: { agent: claude.value } });
+const live_result = await live_engine.run(workflow, { code: "console.log('hello')" });
+```
+
+To control which tools the agent may use, see [agent step permissions](/runbook/guides/agent-steps/#permissions).
 
 `createEngine()` accepts a providers object — pass in implementations for each step type your workflow uses. The engine never calls external APIs directly; everything goes through providers, which makes the system testable and swappable.
 

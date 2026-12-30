@@ -108,3 +108,5 @@
 - `InMemoryAgentExecutor.created_sessions` tracks session creation opts for test assertions
 - `buildSnapshot()` extracts completed step outputs from `step_complete` trace events — the trace is the source of truth for resume
 - Parallel node skip-logic: ALL branches must be in snapshot to skip; partial skips run the entire node
+- Agent permissions: `mapPermissions()` must reject any rule the SDK cannot enforce. A step with permissions runs `dontAsk` with `settingSources: []`
+- `types.ts` trace and error types and `schema.ts` are kept in step by `SchemaDrift`; change both

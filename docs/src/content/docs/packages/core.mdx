@@ -40,7 +40,7 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 | `RunbookConfigSchema` | Full runbook config — `server`, `providers`, `artifacts`, `working_directory` |
 | `RunStateSchema` | Run state — `run_id`, `workflow_id`, `status`, `input`, `output`, `error`, timestamps |
 | `ServerConfigSchema` | Server config (`{ port?: number }`) |
-| `TraceEventSchema` | Discriminated union of 14 trace event types. Behind the `TraceEvent` type: no `agent_text`, and some fields differ |
+| `TraceEventSchema` | Discriminated union of the 15 trace event types, matching `TraceEvent`. Parses in-memory events and stored JSON |
 | `TraceSchema` | Complete trace — `run_id`, `workflow_id`, `events`, `status`, `duration_ms` |
 | `WorkflowInfoSchema` | Workflow info — `id`, `input_schema`, `output_schema`, `step_count` |
 

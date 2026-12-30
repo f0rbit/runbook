@@ -232,7 +232,8 @@ export type AgentError =
 	| { kind: "connection_failed"; cause: string }
 	| { kind: "session_failed"; cause: string }
 	| { kind: "prompt_failed"; session_id: string; cause: string }
-	| { kind: "timeout"; session_id: string; timeout_ms: number };
+	| { kind: "timeout"; session_id: string; timeout_ms: number }
+	| { kind: "unsupported_permission"; rule: AgentPermission; reason: string };
 
 export type ClientError =
 	| { kind: "http_error"; status: number; body: string }
