@@ -2607,6 +2607,12 @@ An `Edit` path rule also covers `Write` and `NotebookEdit`, so denying those too
 
 `CronCreate`, `CronDelete`, `EnterWorktree` and `RemoteTrigger` make lasting changes without asking: they schedule or cancel jobs that later sessions run, add git worktrees, and (with a claude.ai login) manage cloud scheduled tasks on your account. A step with permissions gets each one only if an `allow` rule names it.
 
+`PushNotification` also needs no `allow` rule and is not removed, so a step with permissions can send a notification. Deny it with `{ permission: "PushNotification", pattern: "*", action: "deny" }`.
+
+### What has been checked live
+
+One run on Claude Code 2.1.126 with `claude-haiku-5-5` and a claude.ai login, allowing `Bash` `git init` and denying `Read` `secret.txt`: `git init` ran; another command, the denied read and a subagent's `Write` were blocked; and no MCP tools loaded. The removal of `RemoteTrigger` was added afterwards and has been checked against the Claude Code code only, not live.
+
 ### Claude's memory, plans and launch.json
 
 Claude Code lets an agent write some of its own files with no `allow` rule, and later sessions can load or run them. A step with permissions gets an `Edit` `deny` for each, which also applies to its subagents:
