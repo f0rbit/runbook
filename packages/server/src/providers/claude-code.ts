@@ -1,4 +1,4 @@
-import type { Query, Options as SDKOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { Query, SDKMessage, Options as SDKOptions } from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { Result } from "@f0rbit/corpus";
 import { err, ok } from "@f0rbit/corpus";
@@ -12,18 +12,25 @@ import type {
 	CreateSessionOpts,
 	PromptOpts,
 } from "@f0rbit/runbook";
+import type { Environment } from "./memory";
+import { mapPermissions, type PermissionOptions } from "./permissions";
+
+type AgentQuery = AsyncIterable<SDKMessage> & Pick<Query, "close">;
 
 export type ClaudeCodeExecutorOpts = {
 	api_key?: string;
+	/** What Claude Code is started with. Defaults to this process's environment */
+	env?: Environment;
+	/** Replaces the SDK's `query`, so tests can run without starting Claude Code */
+	query?: (params: { prompt: string; options: SDKOptions }) => AgentQuery;
 };
 
 type SessionInfo = {
 	working_directory?: string;
 	system_prompt?: string;
-	allowed_tools?: string[];
-	disallowed_tools?: string[];
+	permission_options: PermissionOptions;
 	used: boolean;
-	current?: Query;
+	current?: AgentQuery;
 };
 
 export class ClaudeCodeExecutor implements AgentExecutor {
@@ -37,15 +44,14 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 	}
 
 	async createSession(opts: CreateSessionOpts): Promise<Result<AgentSession, AgentError>> {
-		const id = crypto.randomUUID();
-		const allowed = opts.permissions?.filter((p) => p.action === "allow").map((p) => p.permission);
-		const disallowed = opts.permissions?.filter((p) => p.action === "deny").map((p) => p.permission);
+		const permission_options = mapPermissions(opts.permissions, this.opts.env);
+		if (!permission_options.ok) return permission_options;
 
+		const id = crypto.randomUUID();
 		this.sessions.set(id, {
 			working_directory: opts.working_directory,
 			system_prompt: opts.system_prompt,
-			allowed_tools: allowed && allowed.length > 0 ? allowed : undefined,
-			disallowed_tools: disallowed && disallowed.length > 0 ? disallowed : undefined,
+			permission_options: permission_options.value,
 			used: false,
 		});
 
@@ -63,18 +69,23 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 		const cwd = session.working_directory ?? opts.working_directory;
 		const system_prompt = opts.system_prompt ?? session.system_prompt;
 
+		const env = {
+			...(this.opts.api_key ? { ANTHROPIC_API_KEY: this.opts.api_key } : {}),
+			// Auto memory loads and is writable without approval whatever settingSources says
+			...(session.permission_options.permissionMode ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
+		};
+
 		const sdk_options: SDKOptions = {
 			...(cwd ? { cwd } : {}),
 			...(system_prompt ? { systemPrompt: system_prompt } : {}),
-			...(session.allowed_tools ? { allowedTools: session.allowed_tools } : {}),
-			...(session.disallowed_tools ? { disallowedTools: session.disallowed_tools } : {}),
+			...session.permission_options,
 			...(opts.model ? { model: opts.model.model_id } : {}),
 			...(opts.agent_type ? { agent: opts.agent_type } : {}),
 			...(session.used ? { resume: session_id } : { sessionId: session_id }),
-			...(this.opts.api_key ? { env: { ...process.env, ANTHROPIC_API_KEY: this.opts.api_key } } : {}),
+			...(this.opts.env || Object.keys(env).length > 0 ? { env: { ...(this.opts.env ?? process.env), ...env } } : {}),
 		};
 
-		const q = query({ prompt: opts.text, options: sdk_options });
+		const q = (this.opts.query ?? query)({ prompt: opts.text, options: sdk_options });
 		session.current = q;
 
 		const subscribers = this.subscribers.get(session_id);
@@ -169,7 +180,7 @@ type DrainOk = {
 };
 
 async function drainStream(
-	q: Query,
+	q: AgentQuery,
 	session_id: string,
 	subscribers: Set<(event: AgentEvent) => void> | undefined,
 	idle: IdleClock,
@@ -254,7 +265,7 @@ async function drainStream(
 
 type RaceArgs<T> = {
 	drain: Promise<Result<T, AgentError>>;
-	query: Query;
+	query: AgentQuery;
 	signal: AbortSignal | undefined;
 	session_id: string;
 	idle: IdleClock;

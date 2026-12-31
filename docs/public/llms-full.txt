@@ -610,10 +610,13 @@ export { defineWorkflow } from "./workflow";
 
 export type { Engine, EngineOpts, RunOpts } from "./engine";
 export { createEngine } from "./engine";
+export { hydrateFromGitStore } from "./hydrate";
 export type { PendingCheckpointRegistry } from "./providers/checkpoint";
 export { createServerCheckpointProvider } from "./providers/checkpoint";
 export type { ClaudeCodeExecutorOpts } from "./providers/claude-code";
 export { ClaudeCodeExecutor } from "./providers/claude-code";
+export type { PermissionOptions } from "./providers/permissions";
+export { mapPermissions } from "./providers/permissions";
 export type { ResolvedProviders, ResolveError, VerifyError } from "./providers/resolve";
 export { resolveProviders, verifyProviders } from "./providers/resolve";
 // Providers
@@ -960,7 +963,19 @@ const engine = createEngine({ providers: { agent: agent_executor } });
 const result = await engine.run(workflow, { code: "console.log('hello')" });
 ```
 
-To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`.
+To call a real model, replace `agent_executor` with `ClaudeCodeExecutor` from `@f0rbit/runbook-server`, which reads `ANTHROPIC_API_KEY`. `create()` returns a `Result`, so check it before building the engine:
+
+```typescript
+import { ClaudeCodeExecutor } from "@f0rbit/runbook-server";
+
+const claude = await ClaudeCodeExecutor.create();
+if (!claude.ok) throw new Error(`could not create the executor: ${claude.error.kind}`);
+
+const live_engine = createEngine({ providers: { agent: claude.value } });
+const live_result = await live_engine.run(workflow, { code: "console.log('hello')" });
+```
+
+To control which tools the agent may use, see [agent step permissions](/runbook/guides/agent-steps/#permissions).
 
 `createEngine()` accepts a providers object — pass in implementations for each step type your workflow uses. The engine never calls external APIs directly; everything goes through providers, which makes the system testable and swappable.
 
@@ -1322,7 +1337,8 @@ type AgentError =
   | { kind: "connection_failed"; cause: string }
   | { kind: "session_failed"; cause: string }
   | { kind: "prompt_failed"; session_id: string; cause: string }
-  | { kind: "timeout"; session_id: string; timeout_ms: number };
+  | { kind: "timeout"; session_id: string; timeout_ms: number }
+  | { kind: "unsupported_permission"; rule: AgentPermission; reason: string };
 ```
 
 ### ClaudeCodeExecutor
@@ -1796,6 +1812,14 @@ type Trace = {
 ## TraceEvent types
 
 The `TraceEvent` type is a discriminated union of 15 event types, grouped by scope. `timestamp` is a `Date` in memory and an ISO 8601 string once serialised to JSON (the HTTP API and `trace.json`).
+
+`TraceEventSchema` and `TraceSchema` match these types and accept either form, returning `Date` values:
+
+```typescript
+const trace = TraceSchema.parse(JSON.parse(stored_json));
+```
+
+Only dates that the types declare (`timestamp`, `session.created_at`) are restored. `input`, `output` and `value` are `unknown`, so a `Date` inside them stays a string. The same applies to a run resumed after a server restart: replayed step outputs are what JSON kept, and a run whose stored input no longer passes the workflow's input schema is refused.
 
 ### Workflow events
 
@@ -2530,16 +2554,125 @@ type AgentPermission = {
 };
 ```
 
-Permissions are passed to `createSession` and interpreted by the executor implementation. `ClaudeCodeExecutor` reads `permission` as a tool name: `allow` entries become the SDK's `allowedTools` and `deny` entries its `disallowedTools`. It ignores `pattern` and `ask`, so a rule cannot be scoped to particular paths. For example:
+Permissions are passed to `createSession` and interpreted by the executor implementation. The rest of this section describes `ClaudeCodeExecutor`.
 
 ```typescript
 agent_opts: {
   permissions: [
-    { permission: "Read", pattern: "*", action: "allow" },
-    { permission: "Bash", pattern: "*", action: "deny" },
+    { permission: "Edit", pattern: "src/**", action: "allow" },
+    { permission: "Bash", pattern: "git log *", action: "allow" },
+    { permission: "WebFetch", pattern: "*", action: "deny" },
   ],
 }
 ```
+
+`permission` is a tool name. A `pattern` of `"*"` means the whole tool (`Bash`); any other pattern is passed to the Claude Agent SDK as a scoped rule (`Bash(git log *)`). `allow` rules become `allowedTools` and `deny` rules `disallowedTools`.
+
+### What the rules do
+
+- **`allow` pre-approves. It does not restrict.** A call that matches runs without asking.
+- **`deny` blocks**, and wins over any `allow` for the same call. A whole-tool deny (`"*"`) removes the tool from the agent. A scoped deny blocks only the calls that match its pattern: `git push *` leaves `Bash` available for other commands.
+- **Other calls that need approval are denied.** The session runs in the SDK's `dontAsk` mode.
+- **Calls that need no approval still run**, listed or not. These include reading files in the working directory, read-only shell commands such as `ls` and `cat`, and starting subagents. Use a `deny` rule to block them. Subagents run under the same rules.
+- **A shell redirect into a path an `Edit` rule allows needs no `Bash` rule.** With `Edit` `src/**` allowed, `echo x > src/b` runs.
+
+So `{ permission: "Read", pattern: "src/**", action: "allow" }` does not stop the agent reading files outside `src/`.
+
+### Scoped patterns
+
+| Tool | Pattern | Notes |
+|------|---------|-------|
+| `Bash` | Command, with `*` wildcards: `git log *` or `git log:*` | Matched against the command text. A `deny` is not a security boundary: `git push *` does not stop `git -C . push`, and `rm *` does not stop `/bin/rm` |
+| `Read` | gitignore-style path: `src/**` | `/` is relative to the working directory, `//` is an absolute path. The SDK applies `deny` to `Grep` and `Glob` on a best-effort basis. It does not stop `grep -r` or a script run by `Bash` from reading the file |
+| `Edit` | Path, as for `Read` | Also covers `Write` and `NotebookEdit` |
+| `WebFetch` | `domain:example.com` | |
+
+A broad `Bash` pattern allows more than it may seem to: `git *` includes `git -c ...`, which can run any program.
+
+Scoped `Bash` allow rules do not cover `touch`, `mkdir`, `cp` or `rm`: in testing with Claude Code 2.1.126 they were denied even with a matching scoped rule. Allow `Edit` paths and let the agent use its file tools instead.
+
+### Writing files
+
+A step with permissions can only use the file-writing tools (`Write`, `Edit`, `NotebookEdit`) it was allowed. The executor adds a whole-tool `deny` for the rest.
+
+| Your `allow` rules | Added `deny` rules |
+|--------------------|--------------------|
+| No `Write`, `Edit` or `NotebookEdit` rule | `Write`, `Edit`, `NotebookEdit` |
+| Whole-tool (`"*"`) rules for some of the three | The others |
+| Any `Edit` rule with a path | None |
+
+An `Edit` path rule also covers `Write` and `NotebookEdit`, so denying those tools would cancel it. A whole-tool `Edit` rule covers only `Edit`.
+
+### Other tools that are removed
+
+`CronCreate`, `CronDelete`, `EnterWorktree` and `RemoteTrigger` make lasting changes without asking: they schedule or cancel jobs that later sessions run, add git worktrees, and (with a claude.ai login) manage cloud scheduled tasks on your account. A step with permissions gets each one only if an `allow` rule names it.
+
+`PushNotification` also needs no `allow` rule and is not removed, so a step with permissions can send a notification. Deny it with `{ permission: "PushNotification", pattern: "*", action: "deny" }`.
+
+### What has been checked live
+
+One run on Claude Code 2.1.126 with `claude-haiku-5-5` and a claude.ai login, allowing `Bash` `git init` and denying `Read` `secret.txt`: `git init` ran; another command, the denied read and a subagent's `Write` were blocked; and no MCP tools loaded. The removal of `RemoteTrigger` was added afterwards and has been checked against the Claude Code code only, not live.
+
+### Claude's memory, plans and launch.json
+
+Claude Code lets an agent write some of its own files with no `allow` rule, and later sessions can load or run them. A step with permissions gets an `Edit` `deny` for each, which also applies to its subagents:
+
+| Path | Holds |
+|------|-------|
+| `~/.claude/projects/` | Auto memory, along with session transcripts |
+| `~/.claude/agent-memory/` | Subagent memory |
+| `~/.claude/plans/` | Plan files |
+| Any `.claude/agent-memory/` or `.claude/agent-memory-local/` | Subagent memory kept with a project |
+| Any `.claude/launch.json` | Commands that start preview servers |
+
+These paths cannot be written with the file tools, even if an `allow` rule covers them. Nor can a shell redirect reach them unless a `Bash` `allow` rule covers the command.
+
+- **`CLAUDE_CONFIG_DIR`** replaces `~/.claude`. `CLAUDE_CODE_REMOTE_MEMORY_DIR` and `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` add their directories.
+- **Symlinks:** the path as written and the path it resolves to are both denied.
+- **`autoMemoryDirectory`** in your user settings is overridden for the step.
+- **Paths a rule cannot express:** if one of these directories has `*`, `?`, `[`, `\`, `(`, `)` or a control character in its path, or `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_REMOTE_MEMORY_DIR` is not absolute, `createSession` returns `session_failed` and the step does not run.
+- **Windows is not supported.** Windows paths contain `\`, so every step with permissions fails there with that `session_failed` error.
+- **Working directory:** a step whose working directory is inside one of the `~/.claude` directories above cannot write files in it, whatever its `allow` rules say. Move the work elsewhere.
+
+**A `Bash` `allow` rule can get around these denies.** In testing with Claude Code 2.1.126:
+
+- With all of `Bash` allowed, `echo x > $HOME/.claude/agent-memory/f`, `cd ~/.claude/agent-memory && echo x > f`, `tee`, `cp` and `mv` all wrote there.
+- Scoped rules for programs that write files did too: `tee *`, `git *` and `python3 *`.
+
+MCP tools you allow are not limited by these rules either. Nothing adds a `deny` for other instruction files such as `CLAUDE.md`, though writing them needs an `allow` rule. Nor are locations set outside the executor's environment covered: `autoMemoryDirectory` in managed settings, or a memory variable in the `env` of managed settings or `.claude.json`.
+
+### Rejected rules
+
+A rule that cannot be enforced as written makes `createSession` return an `unsupported_permission` error naming the rule and the reason. The step fails with an `agent_error` and no prompt is sent. Nothing is dropped silently.
+
+- `action: "ask"`. Agent steps have no interactive approver. Use a [checkpoint step](/runbook/concepts/steps/) for human approval.
+- An empty pattern.
+- A tool name that is not a built-in tool or an MCP name (`mcp__server`, `mcp__server__tool`, `mcp__server__*`). Names are case-sensitive, and `*` is not a tool name.
+- A pattern other than `"*"` on a tool not in the table above. For `Write` and `NotebookEdit`, write an `Edit` rule.
+- A pattern with surrounding whitespace or control characters.
+- A `Read` or `Edit` pattern starting with `!` or `#`, or ending with a backslash.
+- A `Bash` pattern ending in `:*` with no literal command before it (`:*`, `*:*`).
+- A pattern containing parentheses, or starting with `command:`, `file_path:`, `path:` or `url:`.
+- A `WebFetch` pattern that is not `domain:<host>`.
+
+### Settings files
+
+When a step has permissions, the executor loads no user, project or local settings (`settingSources: []`), because they can add `allow` rules or loosen the permission mode. For that step this also means:
+
+- `CLAUDE.md` files, and skills, subagents, hooks and plugins defined in settings, are not loaded. An `agent_type` that names a filesystem subagent will not be found.
+- `deny` rules in your settings files do not apply. Repeat any you need in `permissions`.
+- MCP servers and `env` or `apiKeyHelper` values configured in those settings, or in `.mcp.json`, are not available.
+- Auto memory is not loaded (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). Otherwise it is, whatever the settings.
+
+### MCP servers and claude.ai connectors
+
+A step with permissions runs with `strictMcpConfig`, so connectors from a claude.ai login are not loaded.
+
+The exception: if any `allow` rule names an `mcp__` tool or server, strict mode is left off and **all** your claude.ai connectors load, not just the one named. Calls that need approval are still denied unless a rule allows them.
+
+Managed (organisation policy) settings still apply. If your organisation deploys a managed MCP configuration, Claude Code refuses strict mode and a step with permissions fails, unless it allows an `mcp__` tool.
+
+A step with no `permissions` (or an empty array) runs with the SDK's defaults, including all of your settings files.
 
 ## Error Handling
 
@@ -2550,7 +2683,8 @@ type AgentError =
   | { kind: "connection_failed"; cause: string }
   | { kind: "session_failed"; cause: string }
   | { kind: "prompt_failed"; session_id: string; cause: string }
-  | { kind: "timeout"; session_id: string; timeout_ms: number };
+  | { kind: "timeout"; session_id: string; timeout_ms: number }
+  | { kind: "unsupported_permission"; rule: AgentPermission; reason: string };
 ```
 
 If agent output fails Zod validation, the engine returns a parse error:
@@ -3521,7 +3655,7 @@ import { RunbookConfigSchema, TraceEventSchema } from "@f0rbit/runbook";
 | `RunbookConfigSchema` | Full runbook config — `server`, `providers`, `artifacts`, `working_directory` |
 | `RunStateSchema` | Run state — `run_id`, `workflow_id`, `status`, `input`, `output`, `error`, timestamps |
 | `ServerConfigSchema` | Server config (`{ port?: number }`) |
-| `TraceEventSchema` | Discriminated union of 14 trace event types. Behind the `TraceEvent` type: no `agent_text`, and some fields differ |
+| `TraceEventSchema` | Discriminated union of the 15 trace event types, matching `TraceEvent`. Parses in-memory events and stored JSON |
 | `TraceSchema` | Complete trace — `run_id`, `workflow_id`, `events`, `status`, `duration_ms` |
 | `WorkflowInfoSchema` | Workflow info — `id`, `input_schema`, `output_schema`, `step_count` |
 

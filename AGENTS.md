@@ -108,3 +108,7 @@
 - `InMemoryAgentExecutor.created_sessions` tracks session creation opts for test assertions
 - `buildSnapshot()` extracts completed step outputs from `step_complete` trace events — the trace is the source of truth for resume
 - Parallel node skip-logic: ALL branches must be in snapshot to skip; partial skips run the entire node
+- Agent permissions: `mapPermissions()` must reject any rule the SDK cannot enforce. A step with permissions runs `dontAsk` with `settingSources: []`
+- The CLI writes memory, plan files and `.claude/launch.json` with no allow rule, so `providers/memory.ts` mirrors how it locates them and denies each one (`LASTING_TOOLS` covers tools that do the same). `settingSources: []` does not stop user-settings `autoMemoryDirectory`
+- After upgrading the Agent SDK run `RUNBOOK_CLI_ENFORCEMENT=1 bun test claude-code-enforcement` (macOS): it checks the rules against the bundled CLI, offline
+- `types.ts` trace and error types and `schema.ts` are kept in step by `SchemaDrift`; change both

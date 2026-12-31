@@ -66,6 +66,11 @@ export function workflowRoutes(deps: WorkflowDeps) {
 			return c.json({ error: "no_checkpoint_found", message: "Run has no checkpoint to resume from" }, 409);
 		}
 
+		const input_problem = describeInputProblem(workflow, existing_run.input);
+		if (input_problem) {
+			return c.json({ error: "input_not_recoverable", message: input_problem }, 409);
+		}
+
 		const new_run_id = crypto.randomUUID();
 		deps.state.create(new_run_id, workflow.id, existing_run.input);
 
@@ -75,6 +80,16 @@ export function workflowRoutes(deps: WorkflowDeps) {
 	});
 
 	return app;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: workflows accept arbitrary input/output types
+function describeInputProblem(workflow: Workflow<any, any>, input: unknown): string | undefined {
+	const parsed = workflow.input.safeParse(input);
+	if (parsed.success) return undefined;
+	if (input === undefined) return "Run has no stored input, so it cannot be resumed. Start a new run";
+
+	const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+	return `Stored input no longer matches the workflow's input schema (${issues}). Values such as Date are restored from JSON as strings. Start a new run`;
 }
 
 function buildSnapshot(run: RunState): RunSnapshot | null {
