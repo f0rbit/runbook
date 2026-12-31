@@ -104,8 +104,9 @@ const unallowedWriters = (allows: AgentPermission[]): string[] => {
 	return notAllowed(WRITE_TOOLS, allows);
 };
 
-// These change the project with no allow rule: scheduled jobs a later session runs, and git worktrees
-const LASTING_TOOLS = ["CronCreate", "CronDelete", "EnterWorktree"];
+// These leave lasting changes with no allow rule: scheduled jobs a later session runs (RemoteTrigger's
+// are on the claude.ai account) and git worktrees
+const LASTING_TOOLS = ["CronCreate", "CronDelete", "EnterWorktree", "RemoteTrigger"];
 
 export const mapPermissions = (
 	permissions: AgentPermission[] | undefined,

@@ -21,7 +21,7 @@ const env = { HOME: "/nonexistent/home" };
 const pinned = { autoMemoryDirectory: "/nonexistent/home/.claude/projects" };
 const locked = { permissionMode: "dontAsk" as const, settingSources: [], strictMcpConfig: true, settings: pinned };
 const no_writes = ["Write", "Edit", "NotebookEdit"];
-const lasting = ["CronCreate", "CronDelete", "EnterWorktree"];
+const lasting = ["CronCreate", "CronDelete", "EnterWorktree", "RemoteTrigger"];
 const project_files = [
 	"Edit(//**/.claude/agent-memory/**)",
 	"Edit(//**/.claude/agent-memory-local/**)",
@@ -179,7 +179,7 @@ describe("tools that leave lasting changes", () => {
 	test("are removed unless allowed by name, whatever else is", () => {
 		const options = optionsFor(rule("Edit", "src/**", "allow"), rule("CronCreate", "*", "allow"));
 
-		expect(options.disallowedTools).toEqual(["CronDelete", "EnterWorktree", ...memory]);
+		expect(options.disallowedTools).toEqual(["CronDelete", "EnterWorktree", "RemoteTrigger", ...memory]);
 	});
 });
 

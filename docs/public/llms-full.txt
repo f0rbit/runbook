@@ -2605,7 +2605,7 @@ An `Edit` path rule also covers `Write` and `NotebookEdit`, so denying those too
 
 ### Other tools that are removed
 
-`CronCreate`, `CronDelete` and `EnterWorktree` change the project without asking: they schedule or cancel jobs that later sessions run, and add git worktrees. A step with permissions gets each one only if an `allow` rule names it.
+`CronCreate`, `CronDelete`, `EnterWorktree` and `RemoteTrigger` make lasting changes without asking: they schedule or cancel jobs that later sessions run, add git worktrees, and (with a claude.ai login) manage cloud scheduled tasks on your account. A step with permissions gets each one only if an `allow` rule names it.
 
 ### Claude's memory, plans and launch.json
 
