@@ -5,6 +5,9 @@ import { defineConfig } from "astro/config";
 export default defineConfig({
 	site: "https://f0rbit.github.io",
 	base: "/runbook",
+	// Keep the pre-Astro 7 whitespace and scoped-style specificity.
+	compressHTML: true,
+	scopedStyleStrategy: "where",
 	integrations: [
 		solidJs(),
 		starlight({

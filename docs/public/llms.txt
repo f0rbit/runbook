@@ -16,7 +16,7 @@ bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbi
 - **4 step types**: fn() (pure functions), shell() (shell commands), agent() (AI agents), checkpoint() (human approval)
 - **Typed pipelines**: defineWorkflow() → .pipe() → .parallel() → .done() with compile-time type checking via Zod schemas
 - **Provider pattern**: ShellProvider, AgentExecutor, CheckpointProvider — swappable implementations for production and testing
-- **Structured traces**: 14 typed event types covering workflow lifecycle, step execution, agent sessions, and checkpoints
+- **Structured traces**: 15 typed event types covering workflow lifecycle, step execution, agent sessions, and checkpoints
 
 ## Packages
 

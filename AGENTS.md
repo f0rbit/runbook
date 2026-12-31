@@ -44,7 +44,7 @@
 
 ## Shipping
 - Changes reach `main` through a PR: push → `ci signoff` → `ship <pr#> --deploy --deploy-workflow docs.yml`. Sign off again after every push
-- `bun run gate`: typecheck, lint, tests (real-API tests skipped; empty `HOME`, so your `~/.config/runbook` is not loaded), docs build. It is the only test run: there is no PR or nightly CI
+- `bun run gate`: typecheck, lint, tests (real-API tests skipped; empty `HOME`, so your `~/.config/runbook` is not loaded), docs install, `astro check` and build. It is the only test run: there is no PR or nightly CI. Astro 7 needs Node >= 22.23.4; `docs.yml` pins Node 24
 - A merge to `main` deploys `docs/dist` to GitHub Pages. It publishes no packages
 - The docs build rewrites the tracked `docs/public/llms*.txt` from `README.md`, `USECASE.md`, package `index.ts` files and the docs MDX. Commit the regenerated files, or `ci signoff` refuses the dirty tree
 
