@@ -112,3 +112,5 @@
 - The CLI writes memory, plan files and `.claude/launch.json` with no allow rule, so `providers/memory.ts` mirrors how it locates them and denies each one (`LASTING_TOOLS` covers tools that do the same). `settingSources: []` does not stop user-settings `autoMemoryDirectory`
 - After upgrading the Agent SDK run `RUNBOOK_CLI_ENFORCEMENT=1 bun test claude-code-enforcement` (macOS): it checks the rules against the bundled CLI, offline
 - `types.ts` trace and error types and `schema.ts` are kept in step by `SchemaDrift`; change both
+- `checkpoint_resolved` is declared but nothing emits it: a resolved checkpoint is `checkpoint_waiting` then `step_complete`
+- The docs' example run is `packages/server/demo/`: real engine, in-memory providers, scripted timings. `trace-view.ts` must keep type-only imports so it can run in a browser
