@@ -2,6 +2,7 @@
   "name": "@f0rbit/runbook-docs",
   "type": "module",
   "version": "0.0.1",
+  "license": "MIT",
   "scripts": {
     "dev": "astro dev",
     "build": "node scripts/generate-llm-docs.js && astro build",
