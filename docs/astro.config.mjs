@@ -1,49 +1,34 @@
 import solidJs from "@astrojs/solid-js";
 import starlight from "@astrojs/starlight";
+import { docsKit } from "@f0rbit/ui/starlight";
 import { defineConfig } from "astro/config";
+
+const github = "https://github.com/f0rbit/runbook";
+const project = process.env.PULSE_PROJECT_ID;
+const key = process.env.PULSE_INGEST_KEY;
 
 export default defineConfig({
 	site: "https://f0rbit.github.io",
 	base: "/runbook",
-	// Keep the pre-Astro 7 whitespace and scoped-style specificity.
-	compressHTML: true,
-	scopedStyleStrategy: "where",
 	integrations: [
 		solidJs(),
 		starlight({
 			title: "@f0rbit/runbook",
+			plugins: [
+				docsKit({
+					name: "@f0rbit/runbook",
+					mark: "./src/assets/mark.svg",
+					package: "../packages/core/package.json",
+					links: [
+						{ label: "GitHub", href: github },
+						{ label: "Docs", href: "/" },
+						{ label: "Getting started", href: "/getting-started/installation/" },
+					],
+					analytics: project && key ? { project, key } : undefined,
+				}),
+			],
 			customCss: ["./src/styles/custom.css"],
-			components: {
-				PageTitle: "./src/components/PageTitle.astro",
-				SiteTitle: "./src/components/SiteTitle.astro",
-				Footer: "./src/components/Footer.astro",
-			},
-			social: [
-				{
-					icon: "github",
-					label: "GitHub",
-					href: "https://github.com/f0rbit/runbook",
-				},
-			],
-			head: [
-				...(process.env.PULSE_PROJECT_ID && process.env.PULSE_INGEST_KEY
-					? [
-							{
-								tag: "script",
-								attrs: { type: "module" },
-								content: `
-						import { createPulse } from 'https://esm.sh/@f0rbit/pulse-client@0.0.1';
-						window.__pulse = createPulse({
-							project_id: ${JSON.stringify(process.env.PULSE_PROJECT_ID)},
-							ingest_key: ${JSON.stringify(process.env.PULSE_INGEST_KEY)},
-							endpoint: ${JSON.stringify(process.env.PULSE_ENDPOINT || "https://pulse.devpad.tools")},
-							auto_pageview: true,
-						});
-					`.trim(),
-							},
-						]
-					: []),
-			],
+			social: [{ icon: "github", label: "GitHub", href: github }],
 			sidebar: [
 				{
 					label: "Getting Started",

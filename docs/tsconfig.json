@@ -4,6 +4,6 @@
     "jsx": "preserve",
     "jsxImportSource": "@solidjs/web"
   },
-  "include": [".astro/types.d.ts", "src/**/*", "astro.config.mjs"],
+  "include": [".astro/types.d.ts", "src/**/*", "scripts/**/*.ts", "astro.config.mjs"],
   "exclude": ["node_modules", "dist"]
 }
