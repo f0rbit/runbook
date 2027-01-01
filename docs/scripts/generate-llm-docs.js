@@ -15,6 +15,11 @@ function stripFrontmatter(content) {
 	return content.slice(match[0].length);
 }
 
+// An <Icon /> reads as its label, or as nothing when it has none.
+function iconsToWords(content) {
+	return content.replace(/<Icon\b[^>]*\/>/g, (tag) => tag.match(/\slabel="([^"]*)"/)?.[1] ?? "");
+}
+
 function extractTitle(content) {
 	const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
 	if (!match) return null;
@@ -87,7 +92,7 @@ const mdxEntries = mdxRelPaths.map((relPath) => {
 	const fullPath = join(contentDocsDir, relPath);
 	const raw = readFileSync(fullPath, "utf-8");
 	const title = extractTitle(raw) || relPath;
-	const body = stripFrontmatter(raw).trim();
+	const body = iconsToWords(stripFrontmatter(raw)).trim();
 	return { relPath, title, body };
 });
 
@@ -131,7 +136,7 @@ bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbi
 ## Core Concepts
 
 - **4 step types**: fn() (pure functions), shell() (shell commands), agent() (AI agents), checkpoint() (human approval)
-- **Typed pipelines**: defineWorkflow() → .pipe() → .parallel() → .done() with compile-time type checking via Zod schemas
+- **Typed pipelines**: defineWorkflow(), then .pipe() and .parallel(), then .done(), with compile-time type checking via Zod schemas
 - **Provider pattern**: ShellProvider, AgentExecutor, CheckpointProvider — swappable implementations for production and testing
 - **Structured traces**: 15 typed event types covering workflow lifecycle, step execution, agent sessions, and checkpoints
 

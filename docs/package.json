@@ -8,6 +8,7 @@
     "build": "node scripts/generate-llm-docs.js && astro build",
     "check": "astro check",
     "docs:samples": "bun scripts/check-samples.ts",
+    "docs:glyphs": "bun scripts/check-glyphs.ts",
     "preview": "astro preview"
   },
   "dependencies": {

@@ -791,6 +791,7 @@ import Mark from "@f0rbit/ui/starlight/Mark.astro";
 import Fact from "@f0rbit/ui/landing/Fact.astro";
 import FactList from "@f0rbit/ui/landing/FactList.astro";
 import Hero from "@f0rbit/ui/landing/Hero.astro";
+import Icon from "@f0rbit/ui/landing/Icon.astro";
 import Landing from "@f0rbit/ui/landing/Landing.astro";
 import LinkRows from "@f0rbit/ui/landing/LinkRows.astro";
 import Section from "@f0rbit/ui/landing/Section.astro";
@@ -901,7 +902,7 @@ if (result.ok) console.log(result.value.output)
 	</Section>
 
 	<Section slot="reference" id="subject" title="Step types and providers">
-		<p>Import these builders from <code>@f0rbit/runbook</code>. <a href="/runbook/concepts/steps/">Steps <span aria-hidden="true">→</span></a> · <a href="/runbook/concepts/providers/">Providers <span aria-hidden="true">→</span></a></p>
+		<p>Import these builders from <code>@f0rbit/runbook</code>. <a href="/runbook/concepts/steps/">Steps</a> · <a href="/runbook/concepts/providers/">Providers</a></p>
 
 | Builder | Work | Provider interface |
 | --- | --- | --- |
@@ -3066,8 +3067,8 @@ The config file is where you define your actual workflows. Common patterns:
 |---------|-------------|
 | `verify` | Parallel shell steps (tsc + bun test + biome) merged with a fn step |
 | `question` | Single explore agent step in analyze mode |
-| `simple-change` | Coder agent (build mode) → verify sub-workflow → git commit |
-| `feature` | Explore → plan → checkpoint → dynamic phase execution |
+| `simple-change` | Coder agent (build mode), then the verify sub-workflow, then git commit |
+| `feature` | Explore, then plan, then checkpoint, then dynamic phase execution |
 
 ### Organizing Prompts and Schemas
 
@@ -5074,7 +5075,7 @@ Thin HTTP client that provides the `runbook` binary. No business logic — all e
 - Submit workflow runs to the server
 - Show trace events as they arrive, by polling
 - Handle checkpoint prompts via stdin
-- Discover config files (`runbook.config.ts` in cwd → walk up → global fallback)
+- Discover config files (`runbook.config.ts` in cwd, then walking up, then the global fallback)
 
 ### Core SDK — `@f0rbit/runbook`
 

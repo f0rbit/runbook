@@ -1,4 +1,4 @@
-import { JsonTree, LogViewer, Waterfall, type WaterfallColumn } from "@f0rbit/ui";
+import { IconArrowRight, JsonTree, LogViewer, Waterfall, type WaterfallColumn } from "@f0rbit/ui";
 import { createSignal, createUniqueId, Match, Show, Switch, untrack } from "solid-js";
 import type { Json, TraceView } from "../../../packages/server/demo/trace-view";
 import "./trace-explorer.css";
@@ -126,7 +126,10 @@ export default function TraceExplorer(props: TraceExplorerProps) {
 					<small>{props.view.note}</small>
 				</div>
 				<Show when={props.variant === "hero"}>
-					<a href={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/concepts/traces/`}>Traces →</a>
+					<a href={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/concepts/traces/`}>
+						Traces
+						<IconArrowRight size="1em" />
+					</a>
 				</Show>
 			</div>
 			<Waterfall

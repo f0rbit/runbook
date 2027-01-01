@@ -121,9 +121,37 @@
 	font-weight: var(--font-semibold);
 }
 
+/* Lucide's check. Waterfall gives no markup for it, so it masks the text colour. */
 .trace-explorer .waterfall [aria-selected="true"] .waterfall-label::before {
-	content: "✓";
+	content: "";
+	display: inline-block;
+	flex-shrink: 0;
+	width: 1em;
+	height: 1em;
 	margin-right: var(--space-xs);
+	vertical-align: -0.125em;
+	background-color: currentColor;
+	mask:
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+		center / contain no-repeat;
+}
+
+/* Forced colours would repaint the background with the page's, hiding the check. */
+@media (forced-colors: active) {
+	.trace-explorer .waterfall [aria-selected="true"] .waterfall-label::before {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+}
+
+.trace-explorer-head a {
+	white-space: nowrap;
+}
+
+.trace-explorer-head a .icon {
+	display: inline-block;
+	margin-inline-start: 0.25em;
+	vertical-align: -0.125em;
 }
 
 .trace-explorer-static {

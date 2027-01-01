@@ -44,7 +44,7 @@
 
 ## Shipping
 - Changes reach `main` through a PR: push → `ci signoff` → `ship <pr#> --deploy --deploy-workflow docs.yml`. Sign off again after every push
-- `bun run gate`: typecheck, lint, tests (real-API tests skipped; empty `HOME`, so your `~/.config/runbook` is not loaded), docs install, `astro check`, the docs sample check and build. The sample check type checks every `ts` block in the docs MDX on its own, so give a value a concrete name or literal: an undeclared `input` or `output` resolves to zod's type of that name. A type that shares its name with a Bun global (`ResolveError`) needs an explicit import. It is the only test run: there is no PR or nightly CI. Astro 7 needs Node >= 22.23.4; `docs.yml` pins Node 24
+- `bun run gate`: typecheck, lint, tests (real-API tests skipped; empty `HOME`, so your `~/.config/runbook` is not loaded), docs install, `astro check`, the docs sample check, build and the glyph check. The glyph check fails on arrows, ticks and emoji outside code in the built pages: use `Icon` from `@f0rbit/ui` or words. The sample check type checks every `ts` block in the docs MDX on its own, so give a value a concrete name or literal: an undeclared `input` or `output` resolves to zod's type of that name. A type that shares its name with a Bun global (`ResolveError`) needs an explicit import. It is the only test run: there is no PR or nightly CI. Astro 7 needs Node >= 22.23.4; `docs.yml` pins Node 24
 - A merge to `main` deploys `docs/dist` to GitHub Pages. It publishes no packages
 - The docs build rewrites the tracked `docs/public/llms*.txt` from `README.md`, `USECASE.md`, package `index.ts` files and the docs MDX. Commit the regenerated files, or `ci signoff` refuses the dirty tree
 
