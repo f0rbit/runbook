@@ -785,32 +785,144 @@ Options:
 
 # Documentation
 
-## " (index.mdx)
+## @f0rbit/runbook | Typed Workflow Engine (index.mdx)
 
-import Hero from '../../components/landing/Hero.astro';
-import FeatureGrid from '../../components/landing/FeatureGrid.astro';
-import QuickStart from '../../components/landing/QuickStart.astro';
-import NextSteps from '../../components/landing/NextSteps.astro';
-import ScrollProgress from '../../components/landing/ScrollProgress.astro';
+import Mark from "@f0rbit/ui/starlight/Mark.astro";
+import Fact from "@f0rbit/ui/landing/Fact.astro";
+import FactList from "@f0rbit/ui/landing/FactList.astro";
+import Hero from "@f0rbit/ui/landing/Hero.astro";
+import Landing from "@f0rbit/ui/landing/Landing.astro";
+import LinkRows from "@f0rbit/ui/landing/LinkRows.astro";
+import Section from "@f0rbit/ui/landing/Section.astro";
+import Step from "@f0rbit/ui/landing/Step.astro";
+import Walkthrough from "@f0rbit/ui/landing/Walkthrough.astro";
+import TraceExplorer from "../../components/TraceExplorer";
+import { releaseCheck, stepKinds } from "../../../../packages/server/demo/release-check";
+import { eventLabels, traceView } from "../../../../packages/server/demo/trace-view";
 
-<ScrollProgress />
-<div class="landing-page">
-  <Hero />
-  <FeatureGrid />
-  <QuickStart />
-  <NextSteps />
-</div>
+export const run = await releaseCheck();
+export const eventCount = Object.keys(eventLabels).length;
 
-<style>{`
-  .landing-page {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-`}</style>
+<Landing>
+	<Hero
+		slot="hero"
+		title="runbook"
+		summary="Typed workflow engine for orchestrating AI agents, shell commands and human checkpoints. Write TypeScript and run it with Bun."
+		start="#first-run"
+		links={[
+			{ label: "Documentation", href: "getting-started/installation/" },
+			{ label: "Core features", href: "#features" },
+			{ label: "Step types and providers", href: "#subject" },
+		]}
+	>
+		<Mark slot="mark" />
+		<div slot="demo" style="line-height: 1.75">
+			<TraceExplorer client:visible variant="hero" view={traceView(run.value.events, stepKinds)} />
+		</div>
+	</Hero>
+
+	<Section slot="first-run" id="first-run" title="First run">
+		<Walkthrough guide={{ label: "Read the full walkthrough", href: "getting-started/quick-start/" }}>
+			<Step title="Install from a clone">
+
+The runbook packages aren't on npm yet, so run them from a clone of the repo:
+
+```sh
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+```
+
+			</Step>
+			<Step title="Link the local packages">
+
+Linked packages run straight from the clone, so keep it in place.
+
+```sh
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
+```
+
+			</Step>
+			<Step title="Define a review step">
+
+Save this in `review.ts`. The workflow checks both input and output.
+
+```ts
+import { agent, defineWorkflow } from "@f0rbit/runbook"
+import { createEngine } from "@f0rbit/runbook-server"
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test"
+import { z } from "zod"
+
+const input = z.object({ code: z.string() })
+const output = z.object({ issues: z.array(z.string()), severity: z.enum(["low", "medium", "high"]) })
+
+const analyze = agent({ id: "analyze", input, output, prompt: (i) => "Analyze this code for issues: " + i.code })
+const workflow = defineWorkflow(input).pipe(analyze, (i) => ({ code: i.code })).done("code-review", output)
+```
+
+			</Step>
+			<Step title="Run the workflow">
+
+Append this to `review.ts` and run `bun review.ts`. `InMemoryAgentExecutor` returns a scripted review. No API key is needed.
+
+```ts
+const agent_executor = new InMemoryAgentExecutor()
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' })
+
+const engine = createEngine({ providers: { agent: agent_executor } })
+const result = await engine.run(workflow, { code: "function add(a, b) { return a + b }" })
+
+if (result.ok) console.log(result.value.output)
+// { issues: [], severity: "low" }
+```
+
+			</Step>
+		</Walkthrough>
+	</Section>
+
+	<Section slot="features" id="features" title="Core features">
+		<FactList>
+			<Fact term="Type safety">Zod schemas at every step boundary. Miswired pipelines fail at compile time.</Fact>
+			<Fact term="Agent steps">AI agents are first-class workflow steps with typed inputs and outputs. Use analyze mode for JSON or build mode for code generation.</Fact>
+			<Fact term="Testable">In-memory providers for instant, deterministic tests. No mocking, network calls or API costs.</Fact>
+			<Fact term="Git store">Keep prompts, responses and tool calls in Git refs. Push and pull them without adding commits to `git log`.</Fact>
+			<Fact term="Checkpoints">Pause for human approval, prompt for input and resume with a typed response.</Fact>
+			<Fact term="Composable" href="concepts/workflows/">Build reusable workflows with `pipe()`, `parallel()` and `asStep()`.</Fact>
+		</FactList>
+	</Section>
+
+	<Section slot="why" id="why" title="Why runbook?">
+		<FactList>
+			<Fact term="Typed failures" href="concepts/steps/">If a value fails a schema check at runtime, the engine returns a typed error rather than throwing.</Fact>
+			<Fact term="Replaceable I/O" href="concepts/providers/">The engine delegates processes, model calls and approval prompts to providers. Swap them without rewriting the workflow.</Fact>
+			<Fact term="Structured traces" href="concepts/traces/">Query, diff, store or replay {eventCount} typed event variants instead of parsing log strings.</Fact>
+			<Fact term="Run history" href="guides/git-artifact-store/">Inspect the trace and step inputs and outputs together under `refs/runbook/runs/<run-id>`.</Fact>
+		</FactList>
+	</Section>
+
+	<Section slot="reference" id="subject" title="Step types and providers">
+		<p>Import these builders from <code>@f0rbit/runbook</code>. <a href="/runbook/concepts/steps/">Steps <span aria-hidden="true">→</span></a> · <a href="/runbook/concepts/providers/">Providers <span aria-hidden="true">→</span></a></p>
+
+| Builder | Work | Provider interface |
+| --- | --- | --- |
+| `fn()` | Pure TypeScript | None |
+| `shell()` | Spawn a process | `ShellProvider` |
+| `agent()` | Call a model | `AgentExecutor` |
+| `checkpoint()` | Wait for approval | `CheckpointProvider` |
+
+	</Section>
+
+	<Section slot="next" id="next" title="Next steps">
+		<LinkRows
+			rows={[
+				{ title: "Installation", href: "getting-started/installation/", detail: "Set up your first runbook project." },
+				{ title: "Concepts", href: "concepts/steps/", detail: "Learn about steps, workflows and providers." },
+				{ title: "Agent steps", href: "guides/agent-steps/", detail: "Configure AI agents in your workflows." },
+				{ title: "API reference", href: "packages/core/", detail: "Full package documentation." },
+			]}
+		/>
+	</Section>
+</Landing>
 
 ---
 
@@ -1422,6 +1534,8 @@ checkpoint.on(/approve/, { approved: true });
 From `@f0rbit/runbook-server`. Creates real providers from a `ProviderConfig` object.
 
 ```typescript
+import type { ResolveError } from "@f0rbit/runbook-server";
+
 function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
@@ -1492,7 +1606,7 @@ const checkpoint = new InMemoryCheckpointProvider();
 checkpoint.on(/approve/, { approved: true });
 
 const engine = createEngine({ providers: { shell, agent, checkpoint } });
-const result = await engine.run(workflow, input);
+const result = await engine.run(workflow, { code: "const x = 1;" });
 ```
 
 No mocking — the Provider pattern replaces all external dependencies with real implementations that happen to run in-memory.
@@ -1580,12 +1694,14 @@ Use `ctx.engine` to run sub-workflows with inherited providers:
 import { errors, fn } from "@f0rbit/runbook";
 import { err, ok } from "@f0rbit/corpus";
 
+declare const process_workflow: Workflow<{ file: string }, string>;
+
 const orchestrator = fn({
   id: "orchestrator",
   input: z.object({ files: z.array(z.string()) }),
   output: z.object({ results: z.array(z.string()) }),
   run: async (input, ctx) => {
-    const results = [];
+    const results: string[] = [];
     for (const file of input.files) {
       const result = await ctx.engine.run(process_workflow, { file });
       if (!result.ok) return err(errors.execution(ctx.step_id, result.error.kind));
@@ -1761,14 +1877,38 @@ const approve = checkpoint({
 Checkpoints are wired into workflows like any other step:
 
 ```typescript
+declare const generate_step: Step<{ task: string }, { summary: string }>;
+declare const approve: Step<{ summary: string }, { approved: boolean }>;
+declare const execute_step: Step<{ approved: boolean }, { done: boolean }>;
+
 const workflow = defineWorkflow(z.object({ plan: z.string() }))
   .pipe(generate_step, (wf) => ({ task: wf.plan }))
-  .pipe(approve, (_wf, prev) => ({ summary: JSON.stringify(prev) }))
+  .pipe(approve, (_wf, prev) => ({ summary: prev.summary }))
   .pipe(execute_step, (_wf, prev) => ({ approved: prev.approved }))
-  .done("guarded-pipeline", OutputSchema);
+  .done("guarded-pipeline", z.object({ done: z.boolean() }));
 ```
 
-The checkpoint output replaces the previous step output in the pipeline. If you need to carry data forward across a checkpoint boundary, use a module-level closure or a `fn()` step to capture it.
+The checkpoint output replaces the previous step output in the pipeline. To carry data across a checkpoint, run the checkpoint in `parallel()` with an `fn()` step that passes the data through. The next mapper then receives both:
+
+```typescript
+const Plan = z.object({ summary: z.string() });
+declare const generate_step: Step<{ task: string }, z.infer<typeof Plan>>;
+declare const approve: Step<{ summary: string }, { approved: boolean }>;
+declare const execute_step: Step<{ approved: boolean; summary: string }, { done: boolean }>;
+
+const keep_plan = fn({ id: "keep-plan", input: Plan, output: Plan, run: async (plan) => ok(plan) });
+
+const workflow = defineWorkflow(z.object({ plan: z.string() }))
+  .pipe(generate_step, (wf) => ({ task: wf.plan }))
+  .parallel(
+    [approve, (_wf, prev) => ({ summary: prev.summary })],
+    [keep_plan, (_wf, prev) => prev],
+  )
+  .pipe(execute_step, (_wf, [approval, plan]) => ({ approved: approval.approved, summary: plan.summary }))
+  .done("guarded-pipeline", z.object({ done: z.boolean() }));
+```
+
+Don't hold that data in a module-level variable: every run shares it, and it is lost if the server restarts while the checkpoint is waiting.
 
 ---
 
@@ -1782,6 +1922,12 @@ The checkpoint output replaces the previous step output in the pipeline. If you 
 ---
 
 ## Traces (concepts/traces.mdx)
+
+import TraceExplorer from "../../../components/TraceExplorer";
+import { releaseCheck, stepKinds } from "../../../../../packages/server/demo/release-check";
+import { traceView } from "../../../../../packages/server/demo/trace-view";
+
+export const run = await releaseCheck();
 
 Every workflow execution produces a typed event stream. Traces are not string logs — they are structured `TraceEvent` objects that can be queried, diffed, stored, and replayed.
 
@@ -1807,6 +1953,10 @@ type Trace = {
 | `status` | `"success" \| "failure"` | Final execution status |
 | `duration_ms` | `number` | Total wall-clock execution time |
 
+Select a step to inspect its events and a payload. This run comes from the real engine with in-memory providers. Its timings, agent text, lint result and approval are scripted.
+
+<TraceExplorer client:visible variant="full" view={traceView(run.value.events, stepKinds)} />
+
 ---
 
 ## TraceEvent types
@@ -1830,7 +1980,7 @@ Events that mark the lifecycle of the entire workflow.
 Emitted when a workflow begins execution.
 
 ```typescript
-{
+type WorkflowStartEvent = {
   type: "workflow_start";
   workflow_id: string;
   run_id: string;
@@ -1844,7 +1994,7 @@ Emitted when a workflow begins execution.
 Emitted when a workflow finishes successfully.
 
 ```typescript
-{
+type WorkflowCompleteEvent = {
   type: "workflow_complete";
   workflow_id: string;
   run_id: string;
@@ -1859,7 +2009,7 @@ Emitted when a workflow finishes successfully.
 Emitted when a workflow's input fails validation or a step fails.
 
 ```typescript
-{
+type WorkflowErrorEvent = {
   type: "workflow_error";
   workflow_id: string;
   run_id: string;
@@ -1878,7 +2028,7 @@ Events that mark the lifecycle of individual steps within a workflow.
 Emitted when a step begins execution.
 
 ```typescript
-{
+type StepStartEvent = {
   type: "step_start";
   step_id: string;
   input: unknown;
@@ -1891,7 +2041,7 @@ Emitted when a step begins execution.
 Emitted when a step finishes successfully.
 
 ```typescript
-{
+type StepCompleteEvent = {
   type: "step_complete";
   step_id: string;
   output: unknown;
@@ -1905,7 +2055,7 @@ Emitted when a step finishes successfully.
 Emitted when a step fails. If the mapper or input validation fails, there is no preceding `step_start`.
 
 ```typescript
-{
+type StepErrorEvent = {
   type: "step_error";
   step_id: string;
   error: StepError;
@@ -1919,7 +2069,7 @@ Emitted when a step fails. If the mapper or input validation fails, there is no 
 Emitted when a resumed run reuses a step's output from its snapshot.
 
 ```typescript
-{
+type StepSkippedEvent = {
   type: "step_skipped";
   step_id: string;
   reason: string;
@@ -1936,7 +2086,7 @@ Events that capture AI agent interactions within agent steps. The tool and text 
 Emitted when an agent session is created.
 
 ```typescript
-{
+type AgentSessionCreatedEvent = {
   type: "agent_session_created";
   step_id: string;
   session: AgentSession; // { id: string; created_at: Date }
@@ -1949,7 +2099,7 @@ Emitted when an agent session is created.
 Emitted when a prompt is sent to an agent.
 
 ```typescript
-{
+type AgentPromptSentEvent = {
   type: "agent_prompt_sent";
   step_id: string;
   session_id: string;
@@ -1963,7 +2113,7 @@ Emitted when a prompt is sent to an agent.
 Emitted when an agent invokes a tool.
 
 ```typescript
-{
+type AgentToolCallEvent = {
   type: "agent_tool_call";
   step_id: string;
   session_id: string;
@@ -1977,7 +2127,7 @@ Emitted when an agent invokes a tool.
 Emitted when a tool returns a result to the agent.
 
 ```typescript
-{
+type AgentToolResultEvent = {
   type: "agent_tool_result";
   step_id: string;
   session_id: string;
@@ -1992,7 +2142,7 @@ Emitted when a tool returns a result to the agent.
 Emitted for each block of text the agent streams.
 
 ```typescript
-{
+type AgentTextEvent = {
   type: "agent_text";
   step_id: string;
   session_id: string;
@@ -2006,7 +2156,7 @@ Emitted for each block of text the agent streams.
 Emitted when an agent completes its response.
 
 ```typescript
-{
+type AgentResponseEvent = {
   type: "agent_response";
   step_id: string;
   response: AgentResponse; // { session_id, text, metadata }
@@ -2023,7 +2173,7 @@ Events that capture human-in-the-loop interactions.
 Emitted when a checkpoint step pauses the workflow and waits for human input.
 
 ```typescript
-{
+type CheckpointWaitingEvent = {
   type: "checkpoint_waiting";
   step_id: string;
   prompt: string;
@@ -2036,7 +2186,7 @@ Emitted when a checkpoint step pauses the workflow and waits for human input.
 Part of the union, but the engine does not currently emit it. A resolved checkpoint shows up as the step's `step_complete`.
 
 ```typescript
-{
+type CheckpointResolvedEvent = {
   type: "checkpoint_resolved";
   step_id: string;
   value: unknown;
@@ -2051,7 +2201,7 @@ Part of the union, but the engine does not currently emit it. A resolved checkpo
 Collects trace events during execution and builds the final `Trace` object.
 
 ```typescript
-class TraceCollector implements TraceEmitter {
+declare class TraceCollector implements TraceEmitter {
   events: TraceEvent[];
 
   emit(event: TraceEvent): void;
@@ -2123,7 +2273,7 @@ With `artifacts.git` enabled, the server stores traces as `trace.json` in the gi
 After running a workflow, the trace is available on the result:
 
 ```typescript
-const result = await engine.run(workflow, input);
+const result = await engine.run(workflow, { file: "src/index.ts" });
 if (result.ok) {
   const trace = result.value.trace;
   console.log(`${trace.events.length} events in ${trace.duration_ms}ms`);
@@ -2203,6 +2353,11 @@ The mapper function receives two arguments:
 For the first `pipe()` call, `previous_output` is the workflow input itself (since there's no prior step).
 
 ```typescript
+declare const fetch_step: Step<{ url: string }, { body: string }>;
+declare const parse_step: Step<{ html: string }, { content: string }>;
+declare const summarize_step: Step<{ text: string }, { summary: string }>;
+declare const SummarySchema: z.ZodType<{ summary: string }>;
+
 const workflow = defineWorkflow(z.object({ url: z.string() }))
   .pipe(fetch_step, (wf_input) => ({ url: wf_input.url }))
   .pipe(parse_step, (_wf_input, prev) => ({ html: prev.body }))
@@ -2217,7 +2372,7 @@ Each `pipe()` call returns a new builder with updated type parameters — the ou
 Fan-out to multiple steps simultaneously, then fan-in with a tuple of all outputs.
 
 ```typescript
-parallel<T extends readonly ParallelStepDef[]>(
+parallel<T extends readonly ParallelStepDef<WI, LastO, any, any>[]>(
   ...defs: T
 ): WorkflowBuilder<WI, ParallelOutputTuple<T>>
 ```
@@ -2225,6 +2380,10 @@ parallel<T extends readonly ParallelStepDef[]>(
 Each definition is a `[step, mapper]` tuple. All steps execute concurrently, and the result is a typed tuple matching the order of the definitions.
 
 ```typescript
+declare const lint_step: Step<{ path: string }, { clean: boolean }>;
+declare const test_step: Step<{ path: string }, { passed: boolean }>;
+declare const typecheck_step: Step<{ path: string }, { clean: boolean }>;
+
 const workflow = defineWorkflow(z.object({ code: z.string() }))
   .parallel(
     [lint_step, (wf) => ({ path: wf.code })],
@@ -2275,6 +2434,10 @@ workflow.asStep(): Step<WI, LastO>
 **Returns:** A `Step<WI, LastO>` that can be used in `pipe()` or `parallel()` calls. When executed, the sub-workflow runs through the engine with inherited providers.
 
 ```typescript
+declare const read_step: Step<{ path: string }, { text: string }>;
+declare const process_step: Step<{ content: string }, { lines: number }>;
+declare const OutputSchema: z.ZodType<{ lines: number }>;
+
 const inner = defineWorkflow(z.object({ file: z.string() }))
   .pipe(read_step, (wf) => ({ path: wf.file }))
   .pipe(process_step, (_wf, prev) => ({ content: prev.text }))
@@ -2310,9 +2473,10 @@ const step_b = fn({
 
 defineWorkflow(z.object({ url: z.string() }))
   .pipe(step_a, (wf) => ({ url: wf.url }))
-  .pipe(step_b, (_wf, prev) => ({ files: prev.files }));
-  //                                       ^^^^^ TypeScript error:
-  //                     Property 'files' does not exist on type '{ result: string }'
+  .pipe(step_b, (_wf, prev) => ({
+    // @ts-expect-error Property 'files' does not exist on type '{ result: string }'
+    files: prev.files,
+  }));
 ```
 
 This ensures:
@@ -2792,7 +2956,7 @@ export default defineConfig({
 
 Array of workflows that the server should register and make available:
 
-```typescript
+```typescript nocheck
 {
   workflows: Workflow<any, any>[];
 }
@@ -2923,6 +3087,9 @@ Agent system prompts and shared schemas can be stored alongside the config:
 Reference prompts from agent steps using `system_prompt_file`:
 
 ```typescript
+declare const ExploreInput: z.ZodType<{ query: string }>;
+declare const ExploreOutput: z.ZodType<{ files: string[] }>;
+
 const explore = agent({
   id: "explore",
   input: ExploreInput,
@@ -3172,7 +3339,8 @@ Each provider exposes an `.on()` method to register scripted responses and track
 Replaces real shell execution with pattern-matched responses.
 
 ```typescript
-class InMemoryShellProvider implements ShellProvider {
+declare class InMemoryShellProvider implements ShellProvider {
+  exec(command: string, opts?: ShellOpts): Promise<Result<ShellResult, ShellError>>;
   on(pattern: RegExp | string, result: Partial<ShellResult> & { stdout: string }): void;
   executed: Array<{ command: string; opts?: ShellOpts }>;
   exec_delay_ms: number;
@@ -3182,16 +3350,16 @@ class InMemoryShellProvider implements ShellProvider {
 The `.on()` method registers a scripted response. When `exec()` is called, the first matching pattern wins.
 
 ```typescript
-const shell = new InMemoryShellProvider();
-shell.on(/eslint/, { stdout: "[]", exit_code: 0 });
-shell.on(/tsc/, { stdout: "", exit_code: 0 });
+const shell_provider = new InMemoryShellProvider();
+shell_provider.on(/eslint/, { stdout: "[]", exit_code: 0 });
+shell_provider.on(/tsc/, { stdout: "", exit_code: 0 });
 ```
 
-After execution, inspect `shell.executed` to verify which commands ran:
+After execution, inspect `shell_provider.executed` to verify which commands ran:
 
 ```typescript
-expect(shell.executed).toHaveLength(2);
-expect(shell.executed[0].command).toContain("eslint");
+expect(shell_provider.executed).toHaveLength(2);
+expect(shell_provider.executed[0].command).toContain("eslint");
 ```
 
 Set `exec_delay_ms` to simulate slow commands for timeout/abort testing.
@@ -3201,7 +3369,9 @@ Set `exec_delay_ms` to simulate slow commands for timeout/abort testing.
 Replaces real agent sessions with pattern-matched responses.
 
 ```typescript
-class InMemoryAgentExecutor implements AgentExecutor {
+declare class InMemoryAgentExecutor implements AgentExecutor {
+  createSession(opts: CreateSessionOpts): Promise<Result<AgentSession, AgentError>>;
+  prompt(session_id: string, opts: PromptOpts): Promise<Result<AgentResponse, AgentError>>;
   on(pattern: RegExp | string, response: Partial<AgentResponse> & { text: string }): void;
   created_sessions: Array<{ id: string; opts: CreateSessionOpts }>;
   prompted: Array<{ session_id: string; opts: PromptOpts }>;
@@ -3213,17 +3383,17 @@ class InMemoryAgentExecutor implements AgentExecutor {
 The `.on()` method matches against the prompt text. `created_sessions` tracks session creation for assertions.
 
 ```typescript
-const agent = new InMemoryAgentExecutor();
-agent.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
-agent.on(/Review/, { text: '{"approved": true, "comments": []}' });
+const agent_exec = new InMemoryAgentExecutor();
+agent_exec.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+agent_exec.on(/Review/, { text: '{"approved": true, "comments": []}' });
 ```
 
 After execution, inspect session lifecycle:
 
 ```typescript
-expect(agent.created_sessions).toHaveLength(1);
-expect(agent.prompted).toHaveLength(1);
-expect(agent.prompted[0].opts.text).toContain("Analyze");
+expect(agent_exec.created_sessions).toHaveLength(1);
+expect(agent_exec.prompted).toHaveLength(1);
+expect(agent_exec.prompted[0].opts.text).toContain("Analyze");
 ```
 
 ### InMemoryCheckpointProvider
@@ -3231,7 +3401,8 @@ expect(agent.prompted[0].opts.text).toContain("Analyze");
 Replaces interactive checkpoint prompts with scripted responses.
 
 ```typescript
-class InMemoryCheckpointProvider implements CheckpointProvider {
+declare class InMemoryCheckpointProvider implements CheckpointProvider {
+  prompt(message: string, schema: z.ZodType): Promise<Result<unknown, CheckpointError>>;
   on(pattern: RegExp | string, value: unknown): void;
   prompted: Array<{ message: string }>;
 }
@@ -3770,6 +3941,11 @@ defineWorkflow<WI>(input: z.ZodType<WI>) => WorkflowBuilder<WI, WI>
 Returns a `WorkflowBuilder` with a fluent API:
 
 ```typescript
+declare const analyzeStep: Step<{ prompt: string }, { plan: string }>;
+declare const buildStep: Step<{ plan: string }, { patch: string }>;
+declare const testStep: Step<{ patch: string }, { passed: boolean }>;
+declare const lintStep: Step<{ patch: string }, { clean: boolean }>;
+
 const workflow = defineWorkflow(z.object({ task: z.string() }))
   .pipe(analyzeStep, (input) => ({ prompt: input.task }))
   .pipe(buildStep, (input, prev) => ({ plan: prev.plan }))
@@ -4305,7 +4481,7 @@ const engine = createEngine({
   working_directory: "/path/to/project",
 });
 
-const result = await engine.run(workflow, input, opts);
+const result = await engine.run(workflow, { code: "const x = 1;" }, { run_id: "run-123" });
 ```
 
 ### `Engine` (type)
@@ -4388,8 +4564,14 @@ if (session.ok) {
 ### `ClaudeCodeExecutorOpts` (type)
 
 ```typescript
+import type { Options, Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
 type ClaudeCodeExecutorOpts = {
   api_key?: string; // defaults to ANTHROPIC_API_KEY from the environment
+  /** What Claude Code is started with. Defaults to this process's environment */
+  env?: Record<string, string | undefined>;
+  /** Replaces the SDK's `query`, so tests can run without starting Claude Code */
+  query?: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage> & Pick<Query, "close">;
 };
 ```
 
@@ -4415,6 +4597,8 @@ type PendingCheckpointRegistry = {
 ### `resolveProviders`
 
 ```typescript
+import type { ResolveError } from "@f0rbit/runbook-server";
+
 function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
@@ -4750,6 +4934,8 @@ const review = agent({
 The next step in the pipeline receives `ReviewOutputSchema` — not a string, not `any`. TypeScript enforces the contract at compile time.
 
 ```typescript
+declare const ReviewOutputSchema: z.ZodType<{ issues: { file: string; line: number; description: string }[] }>;
+
 const fix = agent({
   id: "fix-issues",
   input: ReviewOutputSchema,

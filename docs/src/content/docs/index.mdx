@@ -1,6 +1,6 @@
 ---
-title: ""
-description: Typed workflow engine for orchestrating AI agents, shell commands, and human checkpoints.
+title: "@f0rbit/runbook | Typed Workflow Engine"
+description: Typed workflow engine for orchestrating AI agents, shell commands and human checkpoints.
 template: splash
 tableOfContents: false
 head:
@@ -8,27 +8,139 @@ head:
     content: "@f0rbit/runbook | Typed Workflow Engine"
 ---
 
-import Hero from '../../components/landing/Hero.astro';
-import FeatureGrid from '../../components/landing/FeatureGrid.astro';
-import QuickStart from '../../components/landing/QuickStart.astro';
-import NextSteps from '../../components/landing/NextSteps.astro';
-import ScrollProgress from '../../components/landing/ScrollProgress.astro';
+import Mark from "@f0rbit/ui/starlight/Mark.astro";
+import Fact from "@f0rbit/ui/landing/Fact.astro";
+import FactList from "@f0rbit/ui/landing/FactList.astro";
+import Hero from "@f0rbit/ui/landing/Hero.astro";
+import Landing from "@f0rbit/ui/landing/Landing.astro";
+import LinkRows from "@f0rbit/ui/landing/LinkRows.astro";
+import Section from "@f0rbit/ui/landing/Section.astro";
+import Step from "@f0rbit/ui/landing/Step.astro";
+import Walkthrough from "@f0rbit/ui/landing/Walkthrough.astro";
+import TraceExplorer from "../../components/TraceExplorer";
+import { releaseCheck, stepKinds } from "../../../../packages/server/demo/release-check";
+import { eventLabels, traceView } from "../../../../packages/server/demo/trace-view";
 
-<ScrollProgress />
-<div class="landing-page">
-  <Hero />
-  <FeatureGrid />
-  <QuickStart />
-  <NextSteps />
-</div>
+export const run = await releaseCheck();
+export const eventCount = Object.keys(eventLabels).length;
 
-<style>{`
-  .landing-page {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-`}</style>
+<Landing>
+	<Hero
+		slot="hero"
+		title="runbook"
+		summary="Typed workflow engine for orchestrating AI agents, shell commands and human checkpoints. Write TypeScript and run it with Bun."
+		start="#first-run"
+		links={[
+			{ label: "Documentation", href: "getting-started/installation/" },
+			{ label: "Core features", href: "#features" },
+			{ label: "Step types and providers", href: "#subject" },
+		]}
+	>
+		<Mark slot="mark" />
+		<div slot="demo" style="line-height: 1.75">
+			<TraceExplorer client:visible variant="hero" view={traceView(run.value.events, stepKinds)} />
+		</div>
+	</Hero>
+
+	<Section slot="first-run" id="first-run" title="First run">
+		<Walkthrough guide={{ label: "Read the full walkthrough", href: "getting-started/quick-start/" }}>
+			<Step title="Install from a clone">
+
+The runbook packages aren't on npm yet, so run them from a clone of the repo:
+
+```sh
+git clone https://github.com/f0rbit/runbook && cd runbook && bun install
+```
+
+			</Step>
+			<Step title="Link the local packages">
+
+Linked packages run straight from the clone, so keep it in place.
+
+```sh
+for p in core server git-store cli; do (cd packages/$p && bun link); done
+mkdir ../my-workflows && cd ../my-workflows   # your own project
+bun add "zod@^3" "@f0rbit/corpus@^0.3" && bun link --save @f0rbit/runbook @f0rbit/runbook-server
+```
+
+			</Step>
+			<Step title="Define a review step">
+
+Save this in `review.ts`. The workflow checks both input and output.
+
+```ts
+import { agent, defineWorkflow } from "@f0rbit/runbook"
+import { createEngine } from "@f0rbit/runbook-server"
+import { InMemoryAgentExecutor } from "@f0rbit/runbook/test"
+import { z } from "zod"
+
+const input = z.object({ code: z.string() })
+const output = z.object({ issues: z.array(z.string()), severity: z.enum(["low", "medium", "high"]) })
+
+const analyze = agent({ id: "analyze", input, output, prompt: (i) => "Analyze this code for issues: " + i.code })
+const workflow = defineWorkflow(input).pipe(analyze, (i) => ({ code: i.code })).done("code-review", output)
+```
+
+			</Step>
+			<Step title="Run the workflow">
+
+Append this to `review.ts` and run `bun review.ts`. `InMemoryAgentExecutor` returns a scripted review. No API key is needed.
+
+```ts
+const agent_executor = new InMemoryAgentExecutor()
+agent_executor.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' })
+
+const engine = createEngine({ providers: { agent: agent_executor } })
+const result = await engine.run(workflow, { code: "function add(a, b) { return a + b }" })
+
+if (result.ok) console.log(result.value.output)
+// { issues: [], severity: "low" }
+```
+
+			</Step>
+		</Walkthrough>
+	</Section>
+
+	<Section slot="features" id="features" title="Core features">
+		<FactList>
+			<Fact term="Type safety">Zod schemas at every step boundary. Miswired pipelines fail at compile time.</Fact>
+			<Fact term="Agent steps">AI agents are first-class workflow steps with typed inputs and outputs. Use analyze mode for JSON or build mode for code generation.</Fact>
+			<Fact term="Testable">In-memory providers for instant, deterministic tests. No mocking, network calls or API costs.</Fact>
+			<Fact term="Git store">Keep prompts, responses and tool calls in Git refs. Push and pull them without adding commits to `git log`.</Fact>
+			<Fact term="Checkpoints">Pause for human approval, prompt for input and resume with a typed response.</Fact>
+			<Fact term="Composable" href="concepts/workflows/">Build reusable workflows with `pipe()`, `parallel()` and `asStep()`.</Fact>
+		</FactList>
+	</Section>
+
+	<Section slot="why" id="why" title="Why runbook?">
+		<FactList>
+			<Fact term="Typed failures" href="concepts/steps/">If a value fails a schema check at runtime, the engine returns a typed error rather than throwing.</Fact>
+			<Fact term="Replaceable I/O" href="concepts/providers/">The engine delegates processes, model calls and approval prompts to providers. Swap them without rewriting the workflow.</Fact>
+			<Fact term="Structured traces" href="concepts/traces/">Query, diff, store or replay {eventCount} typed event variants instead of parsing log strings.</Fact>
+			<Fact term="Run history" href="guides/git-artifact-store/">Inspect the trace and step inputs and outputs together under `refs/runbook/runs/<run-id>`.</Fact>
+		</FactList>
+	</Section>
+
+	<Section slot="reference" id="subject" title="Step types and providers">
+		<p>Import these builders from <code>@f0rbit/runbook</code>. <a href="/runbook/concepts/steps/">Steps <span aria-hidden="true">→</span></a> · <a href="/runbook/concepts/providers/">Providers <span aria-hidden="true">→</span></a></p>
+
+| Builder | Work | Provider interface |
+| --- | --- | --- |
+| `fn()` | Pure TypeScript | None |
+| `shell()` | Spawn a process | `ShellProvider` |
+| `agent()` | Call a model | `AgentExecutor` |
+| `checkpoint()` | Wait for approval | `CheckpointProvider` |
+
+	</Section>
+
+	<Section slot="next" id="next" title="Next steps">
+		<LinkRows
+			rows={[
+				{ title: "Installation", href: "getting-started/installation/", detail: "Set up your first runbook project." },
+				{ title: "Concepts", href: "concepts/steps/", detail: "Learn about steps, workflows and providers." },
+				{ title: "Agent steps", href: "guides/agent-steps/", detail: "Configure AI agents in your workflows." },
+				{ title: "API reference", href: "packages/core/", detail: "Full package documentation." },
+			]}
+		/>
+	</Section>
+</Landing>
