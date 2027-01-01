@@ -3,6 +3,12 @@ title: "Traces"
 description: "Typed event streams for workflow execution — 15 event types covering workflows, steps, agents, and checkpoints."
 ---
 
+import TraceExplorer from "../../../components/TraceExplorer";
+import { releaseCheck, stepKinds } from "../../../../../packages/server/demo/release-check";
+import { traceView } from "../../../../../packages/server/demo/trace-view";
+
+export const run = await releaseCheck();
+
 Every workflow execution produces a typed event stream. Traces are not string logs — they are structured `TraceEvent` objects that can be queried, diffed, stored, and replayed.
 
 ## Trace
@@ -26,6 +32,10 @@ type Trace = {
 | `events` | `TraceEvent[]` | Ordered list of all events |
 | `status` | `"success" \| "failure"` | Final execution status |
 | `duration_ms` | `number` | Total wall-clock execution time |
+
+Select a step to inspect its events and a payload. This run comes from the real engine with in-memory providers. Its timings, agent text, lint result and approval are scripted.
+
+<TraceExplorer client:visible variant="full" view={traceView(run.value.events, stepKinds)} />
 
 ---
 

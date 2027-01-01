@@ -1,0 +1,178 @@
+.trace-explorer {
+	display: grid;
+	gap: var(--space-md);
+	padding: var(--space-ml);
+	border: 1px solid var(--border-card);
+	border-radius: var(--radius-lg);
+	container: trace / inline-size;
+	font-size: var(--text-sm);
+	line-height: var(--text-sm-lh);
+}
+
+.trace-explorer small {
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+	color: var(--fg-subtle);
+}
+
+.trace-explorer-head,
+.trace-explorer-title,
+.trace-explorer-event {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-ms);
+}
+
+.trace-explorer-head,
+.trace-explorer-title {
+	justify-content: space-between;
+	gap: var(--space-xs) var(--space-md);
+}
+
+.trace-explorer-under {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	align-items: start;
+	gap: var(--space-ml);
+	border-top: 1px solid var(--border);
+	padding-top: var(--space-md);
+}
+
+/* Padding sits on the viewport because LogViewer owns the list's padding inline. */
+.trace-explorer-under .log-viewer-viewport {
+	padding-block: var(--space-xs);
+}
+
+.trace-explorer-under .log-viewer-time {
+	color: var(--fg-subtle);
+}
+
+.trace-explorer-under .log-viewer-select[aria-pressed="true"] {
+	font-weight: var(--font-semibold);
+}
+
+.trace-explorer .json-tree-key {
+	color: var(--fg-subtle);
+}
+
+.trace-explorer .json-tree-string {
+	color: var(--info-fg);
+}
+
+.trace-explorer .json-tree-number {
+	color: var(--success-fg);
+}
+
+.trace-explorer-head h3 {
+	display: inline;
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.trace-explorer-head small {
+	margin-inline-start: var(--space-xs);
+}
+
+.trace-explorer-head a {
+	font-size: var(--text-xs);
+}
+
+.trace-explorer .waterfall-table {
+	--waterfall-label-width: 5.5rem;
+	--waterfall-tail: 3rem;
+}
+
+.trace-explorer .waterfall-table tbody tr {
+	cursor: pointer;
+}
+
+.trace-explorer .waterfall-table :is(.waterfall-col, .waterfall-col-head) {
+	width: 4.5rem;
+	white-space: nowrap;
+	text-align: right;
+}
+
+/* The values name themselves, so the heading is for screen readers only. */
+.trace-explorer .waterfall-table .waterfall-col-head {
+	font-size: 0;
+}
+
+.trace-explorer .waterfall small {
+	font-size: var(--text-2xs);
+}
+
+.trace-explorer .waterfall .waterfall-axis-cell {
+	font: var(--text-xs) / var(--text-xs-lh) var(--font-mono);
+	color: var(--fg-subtle);
+}
+
+.trace-explorer .waterfall .waterfall-bar {
+	background: var(--info-bg);
+	border-color: var(--info-fg);
+}
+
+.trace-explorer .waterfall [aria-selected="true"] .waterfall-bar {
+	background: var(--chart-1);
+	border-color: var(--fg-subtle);
+}
+
+.trace-explorer .waterfall [aria-selected="true"] .waterfall-label {
+	font-weight: var(--font-semibold);
+}
+
+.trace-explorer .waterfall [aria-selected="true"] .waterfall-label::before {
+	content: "✓";
+	margin-right: var(--space-xs);
+}
+
+.trace-explorer-static {
+	display: none;
+}
+
+/* The kind column collapses rather than using display: none, which would leave
+   Waterfall's cell navigation with an unfocusable stop. */
+@container trace (max-width: 615px) {
+	.trace-explorer .waterfall-table {
+		--waterfall-label-width: 6rem;
+		--waterfall-tail: 2.6rem;
+	}
+
+	.trace-explorer .waterfall-table :is(.waterfall-col, .waterfall-col-head) {
+		width: 0;
+		padding-inline: 0;
+		overflow: hidden;
+		font-size: 0;
+	}
+
+	.trace-explorer .waterfall .waterfall-col small {
+		font-size: 0;
+	}
+
+	.trace-explorer-head small {
+		display: block;
+		margin: 0;
+	}
+
+	.trace-explorer-under {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-md);
+	}
+}
+
+@media (max-width: 600px) {
+	.trace-explorer {
+		padding: var(--space-md);
+	}
+}
+
+@media (scripting: none) {
+	.trace-explorer-static {
+		display: block;
+	}
+
+	.trace-explorer .waterfall-table tbody tr,
+	.trace-explorer .log-viewer-select {
+		cursor: default;
+	}
+}
