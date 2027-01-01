@@ -73,12 +73,14 @@ Use `ctx.engine` to run sub-workflows with inherited providers:
 import { errors, fn } from "@f0rbit/runbook";
 import { err, ok } from "@f0rbit/corpus";
 
+declare const process_workflow: Workflow<{ file: string }, string>;
+
 const orchestrator = fn({
   id: "orchestrator",
   input: z.object({ files: z.array(z.string()) }),
   output: z.object({ results: z.array(z.string()) }),
   run: async (input, ctx) => {
-    const results = [];
+    const results: string[] = [];
     for (const file of input.files) {
       const result = await ctx.engine.run(process_workflow, { file });
       if (!result.ok) return err(errors.execution(ctx.step_id, result.error.kind));
@@ -254,14 +256,38 @@ const approve = checkpoint({
 Checkpoints are wired into workflows like any other step:
 
 ```typescript
+declare const generate_step: Step<{ task: string }, { summary: string }>;
+declare const approve: Step<{ summary: string }, { approved: boolean }>;
+declare const execute_step: Step<{ approved: boolean }, { done: boolean }>;
+
 const workflow = defineWorkflow(z.object({ plan: z.string() }))
   .pipe(generate_step, (wf) => ({ task: wf.plan }))
-  .pipe(approve, (_wf, prev) => ({ summary: JSON.stringify(prev) }))
+  .pipe(approve, (_wf, prev) => ({ summary: prev.summary }))
   .pipe(execute_step, (_wf, prev) => ({ approved: prev.approved }))
-  .done("guarded-pipeline", OutputSchema);
+  .done("guarded-pipeline", z.object({ done: z.boolean() }));
 ```
 
-The checkpoint output replaces the previous step output in the pipeline. If you need to carry data forward across a checkpoint boundary, use a module-level closure or a `fn()` step to capture it.
+The checkpoint output replaces the previous step output in the pipeline. To carry data across a checkpoint, run the checkpoint in `parallel()` with an `fn()` step that passes the data through. The next mapper then receives both:
+
+```typescript
+const Plan = z.object({ summary: z.string() });
+declare const generate_step: Step<{ task: string }, z.infer<typeof Plan>>;
+declare const approve: Step<{ summary: string }, { approved: boolean }>;
+declare const execute_step: Step<{ approved: boolean; summary: string }, { done: boolean }>;
+
+const keep_plan = fn({ id: "keep-plan", input: Plan, output: Plan, run: async (plan) => ok(plan) });
+
+const workflow = defineWorkflow(z.object({ plan: z.string() }))
+  .pipe(generate_step, (wf) => ({ task: wf.plan }))
+  .parallel(
+    [approve, (_wf, prev) => ({ summary: prev.summary })],
+    [keep_plan, (_wf, prev) => prev],
+  )
+  .pipe(execute_step, (_wf, [approval, plan]) => ({ approved: approval.approved, summary: plan.summary }))
+  .done("guarded-pipeline", z.object({ done: z.boolean() }));
+```
+
+Don't hold that data in a module-level variable: every run shares it, and it is lost if the server restarts while the checkpoint is waiting.
 
 ---
 

@@ -31,7 +31,8 @@ Each provider exposes an `.on()` method to register scripted responses and track
 Replaces real shell execution with pattern-matched responses.
 
 ```typescript
-class InMemoryShellProvider implements ShellProvider {
+declare class InMemoryShellProvider implements ShellProvider {
+  exec(command: string, opts?: ShellOpts): Promise<Result<ShellResult, ShellError>>;
   on(pattern: RegExp | string, result: Partial<ShellResult> & { stdout: string }): void;
   executed: Array<{ command: string; opts?: ShellOpts }>;
   exec_delay_ms: number;
@@ -41,16 +42,16 @@ class InMemoryShellProvider implements ShellProvider {
 The `.on()` method registers a scripted response. When `exec()` is called, the first matching pattern wins.
 
 ```typescript
-const shell = new InMemoryShellProvider();
-shell.on(/eslint/, { stdout: "[]", exit_code: 0 });
-shell.on(/tsc/, { stdout: "", exit_code: 0 });
+const shell_provider = new InMemoryShellProvider();
+shell_provider.on(/eslint/, { stdout: "[]", exit_code: 0 });
+shell_provider.on(/tsc/, { stdout: "", exit_code: 0 });
 ```
 
-After execution, inspect `shell.executed` to verify which commands ran:
+After execution, inspect `shell_provider.executed` to verify which commands ran:
 
 ```typescript
-expect(shell.executed).toHaveLength(2);
-expect(shell.executed[0].command).toContain("eslint");
+expect(shell_provider.executed).toHaveLength(2);
+expect(shell_provider.executed[0].command).toContain("eslint");
 ```
 
 Set `exec_delay_ms` to simulate slow commands for timeout/abort testing.
@@ -60,7 +61,9 @@ Set `exec_delay_ms` to simulate slow commands for timeout/abort testing.
 Replaces real agent sessions with pattern-matched responses.
 
 ```typescript
-class InMemoryAgentExecutor implements AgentExecutor {
+declare class InMemoryAgentExecutor implements AgentExecutor {
+  createSession(opts: CreateSessionOpts): Promise<Result<AgentSession, AgentError>>;
+  prompt(session_id: string, opts: PromptOpts): Promise<Result<AgentResponse, AgentError>>;
   on(pattern: RegExp | string, response: Partial<AgentResponse> & { text: string }): void;
   created_sessions: Array<{ id: string; opts: CreateSessionOpts }>;
   prompted: Array<{ session_id: string; opts: PromptOpts }>;
@@ -72,17 +75,17 @@ class InMemoryAgentExecutor implements AgentExecutor {
 The `.on()` method matches against the prompt text. `created_sessions` tracks session creation for assertions.
 
 ```typescript
-const agent = new InMemoryAgentExecutor();
-agent.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
-agent.on(/Review/, { text: '{"approved": true, "comments": []}' });
+const agent_exec = new InMemoryAgentExecutor();
+agent_exec.on(/Analyze/, { text: '{"issues": [], "severity": "low"}' });
+agent_exec.on(/Review/, { text: '{"approved": true, "comments": []}' });
 ```
 
 After execution, inspect session lifecycle:
 
 ```typescript
-expect(agent.created_sessions).toHaveLength(1);
-expect(agent.prompted).toHaveLength(1);
-expect(agent.prompted[0].opts.text).toContain("Analyze");
+expect(agent_exec.created_sessions).toHaveLength(1);
+expect(agent_exec.prompted).toHaveLength(1);
+expect(agent_exec.prompted[0].opts.text).toContain("Analyze");
 ```
 
 ### InMemoryCheckpointProvider
@@ -90,7 +93,8 @@ expect(agent.prompted[0].opts.text).toContain("Analyze");
 Replaces interactive checkpoint prompts with scripted responses.
 
 ```typescript
-class InMemoryCheckpointProvider implements CheckpointProvider {
+declare class InMemoryCheckpointProvider implements CheckpointProvider {
+  prompt(message: string, schema: z.ZodType): Promise<Result<unknown, CheckpointError>>;
   on(pattern: RegExp | string, value: unknown): void;
   prompted: Array<{ message: string }>;
 }

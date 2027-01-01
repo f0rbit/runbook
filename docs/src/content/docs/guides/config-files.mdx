@@ -46,7 +46,7 @@ export default defineConfig({
 
 Array of workflows that the server should register and make available:
 
-```typescript
+```typescript nocheck
 {
   workflows: Workflow<any, any>[];
 }
@@ -177,6 +177,9 @@ Agent system prompts and shared schemas can be stored alongside the config:
 Reference prompts from agent steps using `system_prompt_file`:
 
 ```typescript
+declare const ExploreInput: z.ZodType<{ query: string }>;
+declare const ExploreOutput: z.ZodType<{ files: string[] }>;
+
 const explore = agent({
   id: "explore",
   input: ExploreInput,

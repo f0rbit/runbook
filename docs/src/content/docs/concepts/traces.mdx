@@ -50,7 +50,7 @@ Events that mark the lifecycle of the entire workflow.
 Emitted when a workflow begins execution.
 
 ```typescript
-{
+type WorkflowStartEvent = {
   type: "workflow_start";
   workflow_id: string;
   run_id: string;
@@ -64,7 +64,7 @@ Emitted when a workflow begins execution.
 Emitted when a workflow finishes successfully.
 
 ```typescript
-{
+type WorkflowCompleteEvent = {
   type: "workflow_complete";
   workflow_id: string;
   run_id: string;
@@ -79,7 +79,7 @@ Emitted when a workflow finishes successfully.
 Emitted when a workflow's input fails validation or a step fails.
 
 ```typescript
-{
+type WorkflowErrorEvent = {
   type: "workflow_error";
   workflow_id: string;
   run_id: string;
@@ -98,7 +98,7 @@ Events that mark the lifecycle of individual steps within a workflow.
 Emitted when a step begins execution.
 
 ```typescript
-{
+type StepStartEvent = {
   type: "step_start";
   step_id: string;
   input: unknown;
@@ -111,7 +111,7 @@ Emitted when a step begins execution.
 Emitted when a step finishes successfully.
 
 ```typescript
-{
+type StepCompleteEvent = {
   type: "step_complete";
   step_id: string;
   output: unknown;
@@ -125,7 +125,7 @@ Emitted when a step finishes successfully.
 Emitted when a step fails. If the mapper or input validation fails, there is no preceding `step_start`.
 
 ```typescript
-{
+type StepErrorEvent = {
   type: "step_error";
   step_id: string;
   error: StepError;
@@ -139,7 +139,7 @@ Emitted when a step fails. If the mapper or input validation fails, there is no 
 Emitted when a resumed run reuses a step's output from its snapshot.
 
 ```typescript
-{
+type StepSkippedEvent = {
   type: "step_skipped";
   step_id: string;
   reason: string;
@@ -156,7 +156,7 @@ Events that capture AI agent interactions within agent steps. The tool and text 
 Emitted when an agent session is created.
 
 ```typescript
-{
+type AgentSessionCreatedEvent = {
   type: "agent_session_created";
   step_id: string;
   session: AgentSession; // { id: string; created_at: Date }
@@ -169,7 +169,7 @@ Emitted when an agent session is created.
 Emitted when a prompt is sent to an agent.
 
 ```typescript
-{
+type AgentPromptSentEvent = {
   type: "agent_prompt_sent";
   step_id: string;
   session_id: string;
@@ -183,7 +183,7 @@ Emitted when a prompt is sent to an agent.
 Emitted when an agent invokes a tool.
 
 ```typescript
-{
+type AgentToolCallEvent = {
   type: "agent_tool_call";
   step_id: string;
   session_id: string;
@@ -197,7 +197,7 @@ Emitted when an agent invokes a tool.
 Emitted when a tool returns a result to the agent.
 
 ```typescript
-{
+type AgentToolResultEvent = {
   type: "agent_tool_result";
   step_id: string;
   session_id: string;
@@ -212,7 +212,7 @@ Emitted when a tool returns a result to the agent.
 Emitted for each block of text the agent streams.
 
 ```typescript
-{
+type AgentTextEvent = {
   type: "agent_text";
   step_id: string;
   session_id: string;
@@ -226,7 +226,7 @@ Emitted for each block of text the agent streams.
 Emitted when an agent completes its response.
 
 ```typescript
-{
+type AgentResponseEvent = {
   type: "agent_response";
   step_id: string;
   response: AgentResponse; // { session_id, text, metadata }
@@ -243,7 +243,7 @@ Events that capture human-in-the-loop interactions.
 Emitted when a checkpoint step pauses the workflow and waits for human input.
 
 ```typescript
-{
+type CheckpointWaitingEvent = {
   type: "checkpoint_waiting";
   step_id: string;
   prompt: string;
@@ -256,7 +256,7 @@ Emitted when a checkpoint step pauses the workflow and waits for human input.
 Part of the union, but the engine does not currently emit it. A resolved checkpoint shows up as the step's `step_complete`.
 
 ```typescript
-{
+type CheckpointResolvedEvent = {
   type: "checkpoint_resolved";
   step_id: string;
   value: unknown;
@@ -271,7 +271,7 @@ Part of the union, but the engine does not currently emit it. A resolved checkpo
 Collects trace events during execution and builds the final `Trace` object.
 
 ```typescript
-class TraceCollector implements TraceEmitter {
+declare class TraceCollector implements TraceEmitter {
   events: TraceEvent[];
 
   emit(event: TraceEvent): void;
@@ -343,7 +343,7 @@ With `artifacts.git` enabled, the server stores traces as `trace.json` in the gi
 After running a workflow, the trace is available on the result:
 
 ```typescript
-const result = await engine.run(workflow, input);
+const result = await engine.run(workflow, { file: "src/index.ts" });
 if (result.ok) {
   const trace = result.value.trace;
   console.log(`${trace.events.length} events in ${trace.duration_ms}ms`);
