@@ -46,7 +46,7 @@ export default defineConfig({
 
 Array of workflows that the server should register and make available:
 
-```typescript
+```typescript nocheck
 {
   workflows: Workflow<any, any>[];
 }
@@ -156,8 +156,8 @@ The config file is where you define your actual workflows. Common patterns:
 |---------|-------------|
 | `verify` | Parallel shell steps (tsc + bun test + biome) merged with a fn step |
 | `question` | Single explore agent step in analyze mode |
-| `simple-change` | Coder agent (build mode) → verify sub-workflow → git commit |
-| `feature` | Explore → plan → checkpoint → dynamic phase execution |
+| `simple-change` | Coder agent (build mode), then the verify sub-workflow, then git commit |
+| `feature` | Explore, then plan, then checkpoint, then dynamic phase execution |
 
 ### Organizing Prompts and Schemas
 
@@ -177,6 +177,9 @@ Agent system prompts and shared schemas can be stored alongside the config:
 Reference prompts from agent steps using `system_prompt_file`:
 
 ```typescript
+declare const ExploreInput: z.ZodType<{ query: string }>;
+declare const ExploreOutput: z.ZodType<{ files: string[] }>;
+
 const explore = agent({
   id: "explore",
   input: ExploreInput,

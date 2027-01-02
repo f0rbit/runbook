@@ -218,6 +218,8 @@ checkpoint.on(/approve/, { approved: true });
 From `@f0rbit/runbook-server`. Creates real providers from a `ProviderConfig` object.
 
 ```typescript
+import type { ResolveError } from "@f0rbit/runbook-server";
+
 function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 
@@ -288,7 +290,7 @@ const checkpoint = new InMemoryCheckpointProvider();
 checkpoint.on(/approve/, { approved: true });
 
 const engine = createEngine({ providers: { shell, agent, checkpoint } });
-const result = await engine.run(workflow, input);
+const result = await engine.run(workflow, { code: "const x = 1;" });
 ```
 
 No mocking — the Provider pattern replaces all external dependencies with real implementations that happen to run in-memory.

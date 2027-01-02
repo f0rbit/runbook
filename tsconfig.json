@@ -18,5 +18,5 @@
     },
     "baseUrl": "."
   },
-  "include": ["packages/*/src/**/*.ts", "packages/*/__tests__/**/*.ts"]
+  "include": ["packages/*/src/**/*.ts", "packages/*/demo/**/*.ts", "packages/*/__tests__/**/*.ts"]
 }

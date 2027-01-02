@@ -155,6 +155,11 @@ defineWorkflow<WI>(input: z.ZodType<WI>) => WorkflowBuilder<WI, WI>
 Returns a `WorkflowBuilder` with a fluent API:
 
 ```typescript
+declare const analyzeStep: Step<{ prompt: string }, { plan: string }>;
+declare const buildStep: Step<{ plan: string }, { patch: string }>;
+declare const testStep: Step<{ patch: string }, { passed: boolean }>;
+declare const lintStep: Step<{ patch: string }, { clean: boolean }>;
+
 const workflow = defineWorkflow(z.object({ task: z.string() }))
   .pipe(analyzeStep, (input) => ({ prompt: input.task }))
   .pipe(buildStep, (input, prev) => ({ plan: prev.plan }))

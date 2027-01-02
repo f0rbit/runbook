@@ -41,7 +41,7 @@ const engine = createEngine({
   working_directory: "/path/to/project",
 });
 
-const result = await engine.run(workflow, input, opts);
+const result = await engine.run(workflow, { code: "const x = 1;" }, { run_id: "run-123" });
 ```
 
 ### `Engine` (type)
@@ -124,8 +124,14 @@ if (session.ok) {
 ### `ClaudeCodeExecutorOpts` (type)
 
 ```typescript
+import type { Options, Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
 type ClaudeCodeExecutorOpts = {
   api_key?: string; // defaults to ANTHROPIC_API_KEY from the environment
+  /** What Claude Code is started with. Defaults to this process's environment */
+  env?: Record<string, string | undefined>;
+  /** Replaces the SDK's `query`, so tests can run without starting Claude Code */
+  query?: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage> & Pick<Query, "close">;
 };
 ```
 
@@ -151,6 +157,8 @@ type PendingCheckpointRegistry = {
 ### `resolveProviders`
 
 ```typescript
+import type { ResolveError } from "@f0rbit/runbook-server";
+
 function resolveProviders(config?: ProviderConfig): Promise<Result<ResolvedProviders, ResolveError>>
 ```
 

@@ -1,2 +1,7 @@
-@import "@f0rbit/ui/styles";
-@import "@f0rbit/ui/styles/starlight";
+/* docsKit adds the ui styles itself: don't import them here. */
+
+/* TraceExplorer draws its own frame, so the one inside the landing hero's frame is dropped. */
+.hero-demo .trace-explorer {
+	padding: 0;
+	border: 0;
+}

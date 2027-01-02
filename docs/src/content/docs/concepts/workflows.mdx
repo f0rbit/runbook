@@ -54,6 +54,11 @@ The mapper function receives two arguments:
 For the first `pipe()` call, `previous_output` is the workflow input itself (since there's no prior step).
 
 ```typescript
+declare const fetch_step: Step<{ url: string }, { body: string }>;
+declare const parse_step: Step<{ html: string }, { content: string }>;
+declare const summarize_step: Step<{ text: string }, { summary: string }>;
+declare const SummarySchema: z.ZodType<{ summary: string }>;
+
 const workflow = defineWorkflow(z.object({ url: z.string() }))
   .pipe(fetch_step, (wf_input) => ({ url: wf_input.url }))
   .pipe(parse_step, (_wf_input, prev) => ({ html: prev.body }))
@@ -68,7 +73,7 @@ Each `pipe()` call returns a new builder with updated type parameters — the ou
 Fan-out to multiple steps simultaneously, then fan-in with a tuple of all outputs.
 
 ```typescript
-parallel<T extends readonly ParallelStepDef[]>(
+parallel<T extends readonly ParallelStepDef<WI, LastO, any, any>[]>(
   ...defs: T
 ): WorkflowBuilder<WI, ParallelOutputTuple<T>>
 ```
@@ -76,6 +81,10 @@ parallel<T extends readonly ParallelStepDef[]>(
 Each definition is a `[step, mapper]` tuple. All steps execute concurrently, and the result is a typed tuple matching the order of the definitions.
 
 ```typescript
+declare const lint_step: Step<{ path: string }, { clean: boolean }>;
+declare const test_step: Step<{ path: string }, { passed: boolean }>;
+declare const typecheck_step: Step<{ path: string }, { clean: boolean }>;
+
 const workflow = defineWorkflow(z.object({ code: z.string() }))
   .parallel(
     [lint_step, (wf) => ({ path: wf.code })],
@@ -126,6 +135,10 @@ workflow.asStep(): Step<WI, LastO>
 **Returns:** A `Step<WI, LastO>` that can be used in `pipe()` or `parallel()` calls. When executed, the sub-workflow runs through the engine with inherited providers.
 
 ```typescript
+declare const read_step: Step<{ path: string }, { text: string }>;
+declare const process_step: Step<{ content: string }, { lines: number }>;
+declare const OutputSchema: z.ZodType<{ lines: number }>;
+
 const inner = defineWorkflow(z.object({ file: z.string() }))
   .pipe(read_step, (wf) => ({ path: wf.file }))
   .pipe(process_step, (_wf, prev) => ({ content: prev.text }))
@@ -161,9 +174,10 @@ const step_b = fn({
 
 defineWorkflow(z.object({ url: z.string() }))
   .pipe(step_a, (wf) => ({ url: wf.url }))
-  .pipe(step_b, (_wf, prev) => ({ files: prev.files }));
-  //                                       ^^^^^ TypeScript error:
-  //                     Property 'files' does not exist on type '{ result: string }'
+  .pipe(step_b, (_wf, prev) => ({
+    // @ts-expect-error Property 'files' does not exist on type '{ result: string }'
+    files: prev.files,
+  }));
 ```
 
 This ensures:

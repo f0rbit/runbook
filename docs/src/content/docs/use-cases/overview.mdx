@@ -75,6 +75,8 @@ const review = agent({
 The next step in the pipeline receives `ReviewOutputSchema` — not a string, not `any`. TypeScript enforces the contract at compile time.
 
 ```typescript
+declare const ReviewOutputSchema: z.ZodType<{ issues: { file: string; line: number; description: string }[] }>;
+
 const fix = agent({
   id: "fix-issues",
   input: ReviewOutputSchema,
